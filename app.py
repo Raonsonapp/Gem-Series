@@ -723,18 +723,18 @@ def extract_episode_numbers(text):
     episodes=set()
     label=r"(?:қисм(?:и|ҳо)?|кисм(?:и|хо)?|серия(?:ҳо)?)"
     # Forms: "қисмҳои 1-5", "серия 1, 2 ва 3", and repeated labels.
-    for match in re.finditer(label+r"\\s*(?:№|#)?\\s*(\\d+)(?:\\s*(?:-|–|—|то)\\s*(\\d+))?",raw,re.I):
+    for match in re.finditer(label+r"\s*(?:№|#)?\s*(\d+)(?:\s*(?:-|–|—|то)\s*(\d+))?",raw,re.I):
         first=int(match.group(1))
         last=int(match.group(2)) if match.group(2) else first
         if 0 < first <= 500 and 0 < last <= 500:
             episodes.update(range(min(first,last),max(first,last)+1))
         # Also accept a list immediately after the first number.
         tail=raw[match.end():]
-        list_match=re.match(r"\\s*[,;/ ва&]+\\s*(\\d+(?:\\s*[,;/ ва&]+\\s*\\d+)*)",tail,re.I)
+        list_match=re.match(r"\s*[,;/ ва&]+\s*(\d+(?:\s*[,;/ ва&]+\s*\d+)*)",tail,re.I)
         if list_match:
-            episodes.update(int(n) for n in re.findall(r"\\d+",list_match.group(1)) if 0 < int(n) <= 500)
+            episodes.update(int(n) for n in re.findall(r"\d+",list_match.group(1)) if 0 < int(n) <= 500)
     # Reverse form: "1-5 қисм" / "1, 2, 3 серия".
-    for match in re.finditer(r"(\\d+)\\s*(?:-|–|—|то)\\s*(\\d+)\\s*"+label,raw,re.I):
+    for match in re.finditer(r"(\d+)\s*(?:-|–|—|то)\s*(\d+)\s*"+label,raw,re.I):
         first,last=map(int,match.groups())
         if 0 < first <= 500 and 0 < last <= 500:
             episodes.update(range(min(first,last),max(first,last)+1))
@@ -749,7 +749,7 @@ def parse_series_request(text):
         return None,None
     lines=[]
     for line in raw.splitlines():
-        line=re.sub(r"^\\s*[\\U0001F000-\\U0001FAFF\\u2600-\\u27BF\\uFE0F\\u200D]+\\s*","",line).strip()
+        line=re.sub(r"^\s*[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]+\s*","",line).strip()
         low=line.lower()
         if not line or line.startswith("#") or extract_episode_numbers(line):
             continue
