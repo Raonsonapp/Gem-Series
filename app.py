@@ -804,19 +804,34 @@ async def series_import_request(message:Message):
         source_id=int(utils.get_peer_id(source))
         wanted=normalize_series_name(title)
         found={}
-        async for candidate in user_client.iter_messages(source,limit=5000):
+        scanned=0
+        async for candidate in user_client.iter_messages(source,limit=10000):
+            scanned += 1
             body=tg_text(getattr(candidate,"message",""))
+            if getattr(candidate,"out",False):
+                continue
+            # Only import a real episode post, not the announcement/banner itself.
+            if not (is_actual_video(candidate) or extract_source_bot_start(candidate)):
+                continue
             candidate_title=extract_series_title(candidate)
-            if not candidate_title or normalize_series_name(candidate_title) != wanted:
+            candidate_norm=normalize_series_name(candidate_title)
+            body_norm=normalize_series_name(body)
+            title_matches=(
+                bool(candidate_norm)
+                and (candidate_norm == wanted or wanted in candidate_norm or candidate_norm in wanted)
+            ) or (len(wanted) >= 8 and wanted in body_norm)
+            if not title_matches:
                 continue
-            m=re.search(r"(?:қисми?|кисми?|серия)\s*(?:№\s*)?(\d+)",body,re.I)
-            if not m:
-                continue
-            number=int(m.group(1))
-            if number in episodes and number not in found:
-                found[number]=candidate
+            candidate_episodes=extract_episode_numbers(body)
+            for number in episodes.intersection(candidate_episodes):
+                if number not in found:
+                    found[number]=candidate
+                    log.info("MANUAL SERIES MATCH: title=%r episode=%s source_message=%s direct_video=%s watch_button=%s",
+                             title,number,candidate.id,is_actual_video(candidate),bool(extract_source_bot_start(candidate)))
             if episodes.issubset(found):
                 break
+        log.info("MANUAL SERIES SCAN FINISHED: title=%r scanned=%s requested=%s found=%s",
+                 title,scanned,sorted(episodes),sorted(found))
         missing=sorted(episodes-set(found))
         imported=[]
         for number in sorted(found):
