@@ -882,7 +882,10 @@ async def series_import_request(message:Message):
         await message.answer(result)
     except Exception:
         log.exception("Manual /series import failed")
-        await message.async def start_handler(message:Message):
+        await message.answer("❌ Воридкунии сериал ноком шуд. Хатогӣ дар лог сабт шуд.")
+        
+@dp.message(CommandStart())
+async def start_handler(message:Message):
     args=(message.text or "").split(maxsplit=1)
     payload=args[1] if len(args)>1 else ""
     video_match=re.fullmatch(r"video_([0-9]+)_([a-f0-9]{12})",payload)
