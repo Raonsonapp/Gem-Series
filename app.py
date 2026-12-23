@@ -364,7 +364,7 @@ async def fetch_video_from_source_bot(source_msg):
 
 def tg_text(value):
     """Normalize escaped line breaks accidentally stored as literal text."""
-    return str(value or "").replace("\\r\n", "\n").replace("\n", "\n").replace("\\t", " ")
+    return str(value or "").replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", " ")
 
 
 def published_caption(msg):
@@ -535,7 +535,7 @@ async def show_series_catalog(chat_id, page=0, edit_message=None):
     if nav: markup.append(nav)
     markup.append([InlineKeyboardButton(text="🎬 Канали GEM SERIES",url=OWN_CHANNEL_URL)])
     keyboard=InlineKeyboardMarkup(inline_keyboard=markup)
-    body="\n".join(lines)
+    body="\\n".join(lines)
     if edit_message:
         await edit_message.edit_text(body,parse_mode="HTML",reply_markup=keyboard)
     else:
@@ -576,7 +576,7 @@ async def catalog_callback(query:CallbackQuery):
             buttons.append([InlineKeyboardButton(text=f"▶️ Қисми {ep}",
                 url=f"https://t.me/{BOT_USERNAME}?start=video_{aid}_{archive_start_signature(aid)}")])
         buttons.append([InlineKeyboardButton(text="⬅️ Бозгашт ба каталог",callback_data="catalog_page:0")])
-        await query.message.answer("\n".join(lines),parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+        await query.message.answer("\\n".join(lines),parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
     except Exception:
         log.exception("Series catalog callback failed")
         await query.message.answer("❌ Каталог ҳоло кушода нашуд. Каме пас такрор кунед.")
@@ -639,7 +639,7 @@ async def check_subscription_callback(query: CallbackQuery):
                 "✅ Обуна тасдиқ шуд, аммо ин видео ҳоло дар база дастрас нест. Лутфан баъдтар кӯшиш кунед."
             )
             return
-        await query.message.edit_text(tg_text("✅ Обуна тасдиқ шуд!\n\n🎬 Сериал ба шумо фиристода мешавад."),reply_markup=None)
+        await query.message.edit_text(tg_text("✅ Обуна тасдиқ шуд!\\n\\n🎬 Сериал ба шумо фиристода мешавад."),reply_markup=None)
         await bot.copy_message(
             chat_id=query.message.chat.id,
             from_chat_id=DATABASE_CHANNEL,
@@ -648,7 +648,7 @@ async def check_subscription_callback(query: CallbackQuery):
         return
 
     await query.message.edit_text(
-        tg_text("✅ Обунаи шумо тасдиқ шуд!\n\n🎬 Акнун метавонед сериалҳоро аз GEM SERIES гиред."),
+        tg_text("✅ Обунаи шумо тасдиқ шуд!\\n\\n🎬 Акнун метавонед сериалҳоро аз GEM SERIES гиред."),
         reply_markup=None)
     if wants_latest:
         try:
@@ -1173,9 +1173,9 @@ async def start_handler(message:Message):
     legacy_match=re.fullmatch(r"post_(-?\d+)_([0-9]+)",payload)
     if not video_match and not legacy_match:
         greeting=(
-            "👋 Асалому алайкум!\n\n"
-            "🎬 <b>Хуш омадед ба GEM SERIES!</b>\n\n"
-            "Барои гирифтани филм ё қисми сериал, аз канали GEM SERIES тугмаи «ТАМОШО КАРДАН»-ро пахш кунед.\n\n"
+            "👋 Асалому алайкум!\\n\\n"
+            "🎬 <b>Хуш омадед ба GEM SERIES!</b>\\n\\n"
+            "Барои гирифтани филм ё қисми сериал, аз канали GEM SERIES тугмаи «ТАМОШО КАРДАН»-ро пахш кунед.\\n\\n"
             "▶️ Видео мустақиман дар ҳамин бот фиристода мешавад."
         )
         await message.answer(tg_text(greeting),parse_mode="HTML",reply_markup=welcome_keyboard())
@@ -1200,7 +1200,7 @@ async def start_handler(message:Message):
 
     if not await subscription_ok(message.from_user.id):
         await message.answer(
-            "🔒 Барои гирифтани видео аввал ба канали TM SCORE обуна шавед.\n\nПас аз обуна тугмаи санҷишро пахш кунед.",
+            "🔒 Барои гирифтани видео аввал ба канали TM SCORE обуна шавед.\\n\\nПас аз обуна тугмаи санҷишро пахш кунед.",
             reply_markup=join_archive_keyboard(archive_message_id,archive_start_signature(archive_message_id)) if archive_message_id is not None else join_keyboard(legacy_key))
         return
 
