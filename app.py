@@ -163,8 +163,8 @@ async def open_database():
         os.makedirs(directory,exist_ok=True)
     connection=await aiosqlite.connect(DB_PATH,timeout=30)
     connection.row_factory=aiosqlite.Row
-    await connection.execute("PRAGMA journal_mode=WAL")
-    await connection.execute("PRAGMA synchronous=NORMAL")
+    await connection.execute("PRAGMA journal_mode=DELETE")
+    await connection.execute("PRAGMA synchronous=FULL")
     await connection.execute("PRAGMA busy_timeout=30000")
     await connection.executescript(SCHEMA)
     await connection.commit()
