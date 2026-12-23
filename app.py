@@ -309,7 +309,7 @@ async def send_latest_video(chat_id):
         message_id=row["database_message_id"],caption=row["caption"] or None,parse_mode="HTML")
     return True
 
-@dp.callback_query(lambda query: query.data in {"check_subscription","latest_series"} or (query.data or "").startswith("check_post:"))
+@dp.callback_query(lambda query: query.data in {"check_subscription","latest_series"} or (query.data or "").startswith(("check_post:","watch_archive:")))
 async def check_subscription_callback(query: CallbackQuery):
     # Acknowledge the button immediately so Telegram does not keep it spinning.
     post_key = None
