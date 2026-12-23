@@ -1340,8 +1340,8 @@ async def vip_review(call:CallbackQuery):
 
 def vip_parse_episode(text_value):
     raw=tg_text(text_value or "")
-    m=re.search(r"(?:қисм(?:и)?|кисм(?:и)?|серия|episode|ep\\.?)\\s*[№#-]?\\s*(\\d{1,3})",raw,re.I)
-    if not m: m=re.search(r"(?:^|\\n)\\s*(\\d{1,3})\\s*(?:қисм|кисм|серия)",raw,re.I)
+    m=re.search(r"(?:қисм(?:и)?|кисм(?:и)?|серия|episode|ep\.?)\s*[№#-]?\s*(\d{1,3})",raw,re.I)
+    if not m: m=re.search(r"(?:^|\n)\s*(\d{1,3})\s*(?:қисм|кисм|серия)",raw,re.I)
     if not m: return None
     title=extract_series_title(type("Msg",(),{"message":raw})())
     return (title,int(m.group(1))) if title else None
@@ -1402,7 +1402,6 @@ async def vip_complete(message:Message):
             log.exception("VIP publish failed ep=%s",ep["id"]); break
     await message.answer("Амалиёти нашр анҷом ёфт. Шумораи қисмҳо: "+str(len(eps)))
 
-@app.post("/vip/telegram/webhook")
 async def vip_webhook(request:Request,x_telegram_bot_api_secret_token:str|None=Header(default=None)):
     if not vip_bot or not VIP_WEBHOOK_SECRET: raise HTTPException(status_code=503,detail="VIP bot is not configured")
     if x_telegram_bot_api_secret_token!=VIP_WEBHOOK_SECRET: raise HTTPException(status_code=403,detail="Invalid VIP webhook secret")
@@ -1586,6 +1585,7 @@ async def lifespan(app:FastAPI):
             await pool.close()
 
 app=FastAPI(title="GEM SERIES Bot",lifespan=lifespan)
+app.post("/vip/telegram/webhook")(vip_webhook)
 
 @app.get("/api/status")
 async def root():
