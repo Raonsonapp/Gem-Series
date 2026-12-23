@@ -1102,8 +1102,7 @@ async def start_handler(message:Message):
             "Барои гирифтани филм ё қисми сериал, аз канали GEM SERIES тугмаи «ТАМОШО КАРДАН»-ро пахш кунед.\\n\\n"
             "▶️ Видео мустақиман дар ҳамин бот фиристода мешавад."
         )
-        await message.answer(tg_text(greeting),parse_mode="HTML",reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text="🎬 КАНАЛИ GEM SERIES",url=OWN_CHANNEL_URL)]]))
+        await message.answer(tg_text(greeting),parse_mode="HTML",reply_markup=welcome_keyboard())
         log.info("Handled /start: user=%s chat=%s",message.from_user.id,message.chat.id)
         return
 
