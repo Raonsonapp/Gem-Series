@@ -1030,20 +1030,34 @@ async def keepalive_worker():
 @asynccontextmanager
 async def lifespan(app:FastAPI):
     global pool, update_worker_task, heartbeat_task
-    pool=await asyncpg.create_pool(DATABASE_URL,min_size=1,max_size=5,command_timeout=30,
-                                   server_settings={"application_name":"gem-series-bot"})
+    pool=None
+    try:
+        pool=await asyncpg.create_pool(DATABASE_URL,min_size=0,max_size=2,command_timeout=10,
+                                       server_settings={"application_name":"gem-series-bot"})
+        async with pool.acquire() as conn:
+            await conn.execute(SCHEMA)
+        log.info("PostgreSQL connected; lightweight pool ready.")
+    except Exception:
+        log.exception("PostgreSQL unavailable/quota exhausted. Starting bot in degraded mode; direct archive delivery remains enabled.")
+        if pool:
+            try:
+                await pool.close()
+            except Exception:
+                pass
+        pool=None
     global BOT_USERNAME
     me=await bot.get_me()
     if me.username:
         BOT_USERNAME=me.username
     log.info("Bot identity verified: @%s",BOT_USERNAME)
-    async with pool.acquire() as conn:
-        await conn.execute(SCHEMA)
     update_worker_task=asyncio.create_task(telegram_worker_supervisor(),name="telegram-update-worker-supervisor")
     heartbeat_task=asyncio.create_task(keepalive_worker(),name="ten-minute-heartbeat")
     log.info("Telegram update worker supervisor started")
     log.info("10-minute health heartbeat scheduled")
-    await start_mtproto_listener()
+    if pool is not None:
+        await start_mtproto_listener()
+    else:
+        log.warning("MTProto listener not started because its encrypted session is currently stored in Neon; configure TELETHON_SESSION securely to run DB-independent listener.")
     target_webhook=f"{PUBLIC_URL}/telegram/webhook"
     # Always re-apply the complete webhook configuration. Checking only the URL
     # leaves stale secret_token / allowed_updates in place after Space restarts.
@@ -1064,7 +1078,7 @@ async def lifespan(app:FastAPI):
     log.info("Telegram webhook ready: %s", target_webhook)
     log.info("Channel config: source=%r archive=%r target=%r subscription_channels=%r",
              SOURCE_CHANNEL,DATABASE_CHANNEL,DESTINATION_CHANNEL,SUBSCRIPTION_CHANNELS)
-    log.info("GEM SERIES started; PostgreSQL connected.")
+    log.info("GEM SERIES started; database_mode=%s", "connected" if pool is not None else "degraded")
     try:
         yield
     finally:
@@ -1102,9 +1116,18 @@ async def root():
 async def health():
     if pool is None:
         return {"status":"starting"}
-    count=await pool.fetchval("SELECT COUNT(*) FROM gem_posts")
-    session=await pool.fetchval("SELECT EXISTS(SELECT 1 FROM gem_listener_sessions WHERE session_name='gem-series-user')")
-    return {"status":"healthy","database":"connected","posts":count,
+    count=None
+    session=False
+    db_status="unavailable"
+    if pool is not None:
+        try:
+            count=await pool.fetchval("SELECT COUNT(*) FROM gem_posts")
+            session=await pool.fetchval("SELECT EXISTS(SELECT 1 FROM gem_listener_sessions WHERE session_name='gem-series-user')")
+            db_status="connected"
+        except Exception:
+            log.exception("Health database probe failed")
+            db_status="unavailable"
+    return {"status":"degraded" if db_status!="connected" else "healthy","database":db_status,"posts":count,
             "mtproto_session_configured":bool(session),
             "listener_connected":bool(user_client and user_client.is_connected()),
             "telegram_worker_running":bool(update_worker_task and not update_worker_task.done()),
@@ -1197,6 +1220,8 @@ async def owner_verify_code(request:Request):
             raise HTTPException(status_code=428,detail="Пароли тасдиқи дуқадамаро дар майдони парол ворид кунед.")
         if not await client.is_user_authorized():
             raise HTTPException(status_code=400,detail="Telegram аккаунтро тасдиқ накард.")
+        if pool is None:
+            raise HTTPException(status_code=503,detail="Neon ҳоло дастрас нест. Session-ро баъди барқарор шудани база сабт кунед.")
         encrypted=session_cipher().encrypt(client.session.save().encode("utf-8")).decode("ascii")
         await pool.execute("""INSERT INTO gem_listener_sessions(session_name,session_data,updated_at)
           VALUES('gem-series-user',$1,NOW())
