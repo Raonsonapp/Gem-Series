@@ -53,3 +53,23 @@ The user-account listener is needed because the source channel is not owned by t
 On startup the app creates `gem_posts` and `gem_listener_sessions` in the persistent SQLite file at `/data/gem_series.db`. Check `/health` for database and listener status. A healthy web process does not mean the MTProto listener is active: `listener_connected` must be true. Existing video deep links use Telegram archive message IDs directly and do not require a database lookup at delivery time.
 
 The attached Storage Bucket keeps the database across Space restarts. It does not keep the Python process running 24/7; Hugging Face sleep/compute limits and Telegram rate limits still apply. The previous Neon database is no longer used by the application.
+
+
+## GEM SERIES VIP bot
+
+Optional secrets for the second bot:
+- `VIP_BOT_TOKEN` — token from BotFather for `@VIP_Gem_Series_Bot`.
+- `VIP_WEBHOOK_SECRET` — a separate random webhook secret (do not reuse `WEBHOOK_SECRET`).
+- `VIP_BOT_USERNAME` — optional; the bot username is read from Telegram at startup.
+
+The VIP bot uses the same SQLite database, archive channel and public destination channel as the free bot. Make the VIP bot an administrator with permission to post in the archive channel and destination channel. The MTProto account must already have legitimate access to each of the seven configured VIP source channels and permission to forward/archive the material. The VIP bot itself does not join source channels.
+
+### VIP payments and moderation
+The VIP price is 20 TJS for 30 days. Payment is manual: users contact `@ehson_o9` for payment instructions and submit a receipt to the VIP bot. Only Telegram user ID `6822119590` can approve or reject receipts. No card details, PINs or CVVs are collected by the bot.
+
+### VIP source ingestion and publishing
+The MTProto listener monitors the seven configured VIP channels for direct video posts whose captions contain a recognizable series title and episode number. Videos are archived in the configured database channel and episode metadata is stored in `vip_series` and `vip_episodes`. The importer does not scrape gated source bots or bypass membership checks; posts that only contain a bot deep-link, or captions that cannot be parsed, are skipped and must be handled manually.
+
+Use `/vip_series` in the VIP bot as admin to list collecting series. After verifying that the complete series is present and episodes are sequential from 1, use `/vip_complete ID` to publish its VIP episode links into the existing destination channel. The command intentionally requires manual completion approval because an absent later episode cannot be inferred safely from an incomplete feed.
+
+The VIP bot must be an administrator in the archive and destination channels. The existing free bot and its webhook remain separate. Check `/health` and Space logs after deployment; a GitHub commit does not itself confirm that the Space build or Telegram webhook succeeded.
