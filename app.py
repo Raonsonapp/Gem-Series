@@ -805,16 +805,20 @@ async def process_source_message(msg, source_entity, source_id):
                  source_id,source_mid,archive_id,
                  getattr(getattr(archived_check,"file",None),"mime_type",None))
         # Public channel gets poster + metadata only; the video stays in the private archive.
-        # Prefer the official TMDB series artwork; source-channel poster is fallback only.
-        poster_bytes=await fetch_tmdb_poster(msg)
+        # Preserve the source channel's own banner/poster as the primary artwork.
+        poster_bytes=None
+        try:
+            if getattr(msg,"photo",None):
+                poster_bytes=await user_client.download_media(msg.photo,file=bytes)
+            if not poster_bytes and getattr(media_msg,"photo",None):
+                poster_bytes=await user_client.download_media(media_msg.photo,file=bytes)
+            if not poster_bytes:
+                poster_bytes=await user_client.download_media(media_msg,file=bytes,thumb=-1)
+        except Exception:
+            log.exception("Source poster extraction failed for %s/%s",source_id,source_mid)
+        # TMDB is only a fallback when the original source post has no usable image.
         if not poster_bytes:
-            try:
-                if getattr(msg,"photo",None):
-                    poster_bytes=await user_client.download_media(msg.photo,file=bytes)
-                if not poster_bytes:
-                    poster_bytes=await user_client.download_media(media_msg,file=bytes,thumb=-1)
-            except Exception:
-                log.exception("Poster extraction failed for %s/%s",source_id,source_mid)
+            poster_bytes=await fetch_tmdb_poster(msg)
         caption=published_caption(msg)
         if poster_bytes:
             sent=await bot.send_photo(chat_id=DESTINATION_CHANNEL,
