@@ -387,6 +387,7 @@ def welcome_keyboard():
         [InlineKeyboardButton(text="🎬 КАНАЛИ GEM SERIES",url=OWN_CHANNEL_URL)],
         [InlineKeyboardButton(text="📢 Обуна ба TM SCORE",url=SUBSCRIPTION_URL)],
         [InlineKeyboardButton(text="✅ Санҷидани обуна",callback_data="check_subscription")],
+        [InlineKeyboardButton(text="📚 КАТАЛОГИ СЕРИАЛҲО",callback_data="catalog_page:0")],
         [InlineKeyboardButton(text="🎬 Сериали охирин",callback_data="latest_series")]
     ])
 
@@ -410,6 +411,103 @@ async def send_latest_video(chat_id):
     await bot.copy_message(chat_id=chat_id,from_chat_id=DATABASE_CHANNEL,
         message_id=row["database_message_id"],caption=row["caption"] or None,parse_mode="HTML")
     return True
+
+
+def catalog_title(caption):
+    raw=tg_text(caption)
+    for line in raw.splitlines():
+        line=line.strip()
+        low=line.lower()
+        if not line or line.startswith("#") or "gem series" in low:
+            continue
+        if re.search(r"(қисми?|кисми?|серия)\\s*\\d+",low):
+            continue
+        if any(x in low for x in ("дубляж","сифат","quality","t.me/","https://","тамошо кардан")):
+            continue
+        line=re.sub(r"^\\s*[\\U0001F000-\\U0001FAFF\\u2600-\\u27BF\\uFE0F\\u200D]+\\s*","",line).strip()
+        if line:
+            return line[:100]
+    return "Сериали бе ном"
+
+async def show_series_catalog(chat_id, page=0, edit_message=None):
+    rows=await pool.fetch("""
+      SELECT source_chat_id,source_message_id,caption,database_message_id,source_date
+      FROM gem_posts WHERE status='published' AND database_message_id IS NOT NULL
+      ORDER BY source_date DESC NULLS LAST, source_message_id DESC
+    """)
+    groups={}
+    for row in rows:
+        title=catalog_title(row["caption"] or "")
+        key=normalize_series_name(title) or str(row["source_message_id"])
+        groups.setdefault(key,{"title":title,"episodes":[]})
+        groups[key]["episodes"].append(row)
+    items=sorted(groups.values(),key=lambda x:max(int(e["source_message_id"]) for e in x["episodes"]),reverse=True)
+    per_page=8
+    total_pages=max(1,(len(items)+per_page-1)//per_page)
+    page=max(0,min(int(page),total_pages-1))
+    chunk=items[page*per_page:(page+1)*per_page]
+    lines=["📚 <b>КАТАЛОГИ GEM SERIES</b>","━━━━━━━━━━━━━━━━"]
+    markup=[]
+    for item in chunk:
+        count=len(item["episodes"])
+        lines.append(f"🎬 <b>{html.escape(item['title'])}</b> — {count} қисм")
+        latest=item["episodes"][0]
+        markup.append([InlineKeyboardButton(text=f"▶️ {item['title'][:42]} ({count})",
+            callback_data=f"catalog_series:{latest['source_chat_id']}:{latest['source_message_id']}")])
+    if not chunk:
+        lines.append("Ҳоло ягон сериал дастрас нест.")
+    nav=[]
+    if page>0: nav.append(InlineKeyboardButton(text="⬅️ Пеш",callback_data=f"catalog_page:{page-1}"))
+    nav.append(InlineKeyboardButton(text=f"{page+1}/{total_pages}",callback_data="catalog_noop"))
+    if page+1<total_pages: nav.append(InlineKeyboardButton(text="Баъдӣ ➡️",callback_data=f"catalog_page:{page+1}"))
+    if nav: markup.append(nav)
+    markup.append([InlineKeyboardButton(text="🎬 Канали GEM SERIES",url=OWN_CHANNEL_URL)])
+    keyboard=InlineKeyboardMarkup(inline_keyboard=markup)
+    body="\\n".join(lines)
+    if edit_message:
+        await edit_message.edit_text(body,parse_mode="HTML",reply_markup=keyboard)
+    else:
+        await bot.send_message(chat_id,body,parse_mode="HTML",reply_markup=keyboard)
+
+@dp.callback_query(lambda q: (q.data or "").startswith(("catalog_page:","catalog_series:")) or q.data=="catalog_noop")
+async def catalog_callback(query:CallbackQuery):
+    if query.data=="catalog_noop":
+        await query.answer()
+        return
+    await query.answer()
+    try:
+        if query.data.startswith("catalog_page:"):
+            await show_series_catalog(query.message.chat.id,int(query.data.split(":",1)[1]),query.message)
+            return
+        _,chat_id,message_id=query.data.split(":")
+        rows=await pool.fetch("""
+          SELECT source_message_id,caption,database_message_id FROM gem_posts
+          WHERE source_chat_id=$1 AND status='published' AND database_message_id IS NOT NULL
+          ORDER BY source_date DESC NULLS LAST, source_message_id DESC
+        """,int(chat_id))
+        chosen=None
+        for row in rows:
+            if int(row["source_message_id"])==int(message_id):
+                chosen=normalize_series_name(catalog_title(row["caption"] or ""))
+                break
+        episodes=[r for r in rows if chosen and normalize_series_name(catalog_title(r["caption"] or ""))==chosen]
+        if not episodes:
+            await query.message.answer("⚠️ Қисмҳои ин сериал ҳоло дастрас нестанд.")
+            return
+        title=catalog_title(episodes[0]["caption"] or "")
+        lines=[f"🎬 <b>{html.escape(title)}</b>","━━━━━━━━━━━━━━━━","Қисмро интихоб кунед:"]
+        buttons=[]
+        for row in episodes[:30]:
+            match=re.search(r"(?:қисми?|кисми?|серия)\\s*(\\d+)",row["caption"] or "",re.I)
+            ep=match.group(1) if match else str(len(buttons)+1)
+            aid=int(row["database_message_id"])
+            buttons.append([InlineKeyboardButton(text=f"▶️ Қисми {ep}",
+                url=f"https://t.me/{BOT_USERNAME}?start=video_{aid}_{archive_start_signature(aid)}")])
+        buttons.append([InlineKeyboardButton(text="⬅️ Бозгашт ба каталог",callback_data="catalog_page:0")])
+        await query.message.answer("\\n".join(lines),parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+    except Exception:
+        log.exception("Series catalog callback failed")
+        await query.message.answer("❌ Каталог ҳоло кушода нашуд. Каме пас такрор кунед.")
 
 @dp.callback_query(lambda query: query.data in {"check_subscription","latest_series"} or (query.data or "").startswith(("check_post:","watch_archive:")))
 async def check_subscription_callback(query: CallbackQuery):
