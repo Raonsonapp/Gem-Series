@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 import aiosqlite
 from aiogram import Bot, Dispatcher
 from aiogram.enums import ChatMemberStatus
-from aiogram.filters import CommandStart
+from aiogram.filters import CommandStart, Command
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -44,6 +44,13 @@ if not PUBLIC_URL:
 API_ID=int(os.environ["TELEGRAM_API_ID"])
 API_HASH=os.environ["TELEGRAM_API_HASH"]
 BOT_USERNAME=os.getenv("BOT_USERNAME","GEMSERIESTVBOT").lstrip("@")
+VIP_BOT_TOKEN=os.getenv("VIP_BOT_TOKEN","").strip()
+VIP_WEBHOOK_SECRET=os.getenv("VIP_WEBHOOK_SECRET","").strip()
+VIP_BOT_USERNAME=os.getenv("VIP_BOT_USERNAME","VIP_Gem_Series_Bot").lstrip("@")
+VIP_ADMIN_ID=6822119590
+VIP_SOURCE_CHANNELS=["@HOPECITYFA","@GEMTVmovi24","@GEMSerialseries","@HOPE_CITYFA_PLUS","@uz_j1","@AltiUstuIstanbulICY","@AltiUstuIstanbulDizi_ir"]
+vip_bot=Bot(VIP_BOT_TOKEN) if VIP_BOT_TOKEN else None
+vip_dp=Dispatcher()
 def channel_value(*names, default):
     for name in names:
         value=os.getenv(name,"").strip()
@@ -114,6 +121,12 @@ CREATE TABLE IF NOT EXISTS gem_listener_sessions(
  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS gem_posts_status_idx ON gem_posts(status);
+CREATE TABLE IF NOT EXISTS vip_series(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,normalized_title TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'collecting',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS vip_episodes(id INTEGER PRIMARY KEY AUTOINCREMENT,series_id INTEGER NOT NULL,source_chat_id INTEGER NOT NULL,source_message_id INTEGER NOT NULL,episode_number INTEGER NOT NULL,duration INTEGER DEFAULT 0,file_size INTEGER DEFAULT 0,fingerprint TEXT,archive_message_id INTEGER,source_date TEXT,status TEXT DEFAULT 'stored',UNIQUE(source_chat_id,source_message_id));
+CREATE INDEX IF NOT EXISTS vip_episode_order_idx ON vip_episodes(series_id,episode_number);
+CREATE TABLE IF NOT EXISTS vip_payment_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,receipt_file_id TEXT,receipt_type TEXT,status TEXT DEFAULT 'pending',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS vip_subscriptions(user_id INTEGER PRIMARY KEY,starts_at TEXT NOT NULL,expires_at TEXT NOT NULL,status TEXT DEFAULT 'active',approved_by INTEGER);
+CREATE TABLE IF NOT EXISTS vip_sources(username TEXT PRIMARY KEY,chat_id INTEGER,enabled INTEGER DEFAULT 1);
 """
 
 class SQLitePool:
@@ -992,6 +1005,14 @@ async def start_mtproto_listener():
         return
     source_entity=await user_client.get_entity(SOURCE_CHANNEL)
     user_client.add_event_handler(import_source_message,events.NewMessage(chats=source_entity))
+    vip_entities=[]
+    for username in VIP_SOURCE_CHANNELS:
+        try:
+            ent=await user_client.get_entity(username); vip_entities.append(ent)
+            await pool.execute("INSERT INTO vip_sources(username,chat_id,enabled) VALUES($1,$2,1) ON CONFLICT(username) DO UPDATE SET chat_id=excluded.chat_id,enabled=1",username,int(utils.get_peer_id(ent)))
+        except Exception as exc: log.warning("VIP source unavailable %s: %s",username,type(exc).__name__)
+    if vip_entities: user_client.add_event_handler(import_vip_source_message,events.NewMessage(chats=vip_entities))
+    log.info("VIP source listener ready: %s/%s",len(vip_entities),len(VIP_SOURCE_CHANNELS))
     log.info("MTProto listener connected for source @%s",str(SOURCE_CHANNEL).lstrip("@"))
     asyncio.create_task(user_client.run_until_disconnected())
     if os.getenv("BACKFILL_FROM_2026_11_10","true").lower() in {"1","true","yes"}:
@@ -1229,6 +1250,170 @@ async def start_handler(message:Message):
         await message.answer("❌ Видео ҳоло фиристода нашуд. Лутфан каме пас кӯшиш кунед.")
 
 
+
+
+# GEM SERIES VIP EXTENSION
+vip_receipt_waiting=set()
+
+def vip_active(row):
+    if not row or row.get("status")!="active": return False
+    try: return datetime.fromisoformat(row["expires_at"]) > datetime.now(timezone.utc)
+    except Exception: return False
+
+async def vip_is_active(uid):
+    return vip_active(await pool.fetchrow("SELECT * FROM vip_subscriptions WHERE user_id=$1",int(uid)))
+
+def vip_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[
+      [InlineKeyboardButton(text="💎 Харидани VIP — 20 сомонӣ / 30 рӯз",callback_data="vip_buy")],
+      [InlineKeyboardButton(text="📅 Вазъи обуна",callback_data="vip_status")]])
+
+@vip_dp.message(CommandStart())
+async def vip_start(message:Message):
+    parts=(message.text or "").split(maxsplit=1)
+    if len(parts)>1 and parts[1].startswith("ep_"):
+        try: eid=int(parts[1][3:])
+        except ValueError: eid=0
+        if not await vip_is_active(message.from_user.id):
+            await message.answer("🔒 Барои тамошо обунаи VIP лозим аст.",reply_markup=vip_keyboard()); return
+        row=await pool.fetchrow("SELECT archive_message_id FROM vip_episodes WHERE id=$1 AND status='published'",eid)
+        if not row or not row["archive_message_id"]: await message.answer("Қисм ҳоло дастрас нест."); return
+        try: await vip_bot.copy_message(message.chat.id,DATABASE_CHANNEL,int(row["archive_message_id"]))
+        except Exception:
+            log.exception("VIP delivery failed"); await message.answer("Видео ҳоло дастрас нест.")
+        return
+    await message.answer("💎 <b>GEM SERIES VIP</b>\n\n20 сомонӣ / 30 рӯз.\nПардохт дастӣ тасдиқ мешавад.",parse_mode="HTML",reply_markup=vip_keyboard())
+
+@vip_dp.callback_query(lambda c:c.data=="vip_buy")
+async def vip_buy(call:CallbackQuery):
+    await pool.execute("INSERT INTO vip_payment_requests(user_id,status) VALUES($1,'pending')",int(call.from_user.id))
+    vip_receipt_waiting.add(int(call.from_user.id))
+    await call.message.answer("Барои гирифтани маълумоти пардохти 20 сомонӣ ба @ehson_o9 муроҷиат кун. Пас аз пардохт расидро ҳамин ҷо фирист. VIP танҳо баъди тасдиқи админ фаъол мешавад.")
+    await call.answer()
+
+@vip_dp.callback_query(lambda c:c.data=="vip_status")
+async def vip_status(call:CallbackQuery):
+    row=await pool.fetchrow("SELECT expires_at,status FROM vip_subscriptions WHERE user_id=$1",int(call.from_user.id))
+    await call.message.answer("✅ VIP фаъол то "+row["expires_at"] if vip_active(row) else "❌ Обунаи фаъол нест.",reply_markup=vip_keyboard())
+    await call.answer()
+
+@vip_dp.message(lambda m: bool(m.from_user and m.from_user.id in vip_receipt_waiting) and bool(m.photo or m.document))
+async def vip_receipt(message:Message):
+    uid=int(message.from_user.id); photo=bool(message.photo)
+    fid=message.photo[-1].file_id if photo else message.document.file_id
+    kind="photo" if photo else "document"
+    req=await pool.fetchrow("SELECT id FROM vip_payment_requests WHERE user_id=$1 AND status='pending' ORDER BY id DESC LIMIT 1",uid)
+    if not req: await message.answer("Аввал хариди VIP-ро интихоб кун."); return
+    await pool.execute("UPDATE vip_payment_requests SET receipt_file_id=$2,receipt_type=$3 WHERE id=$1",req["id"],fid,kind)
+    kb=InlineKeyboardMarkup(inline_keyboard=[[
+      InlineKeyboardButton(text="✅ Тасдиқ",callback_data="vipok_"+str(req["id"])),
+      InlineKeyboardButton(text="❌ Рад",callback_data="vipno_"+str(req["id"]))]])
+    caption="VIP receipt\nUser: "+str(uid)+"\nRequest: "+str(req["id"])
+    if photo: await vip_bot.send_photo(VIP_ADMIN_ID,fid,caption=caption,reply_markup=kb)
+    else: await vip_bot.send_document(VIP_ADMIN_ID,fid,caption=caption,reply_markup=kb)
+    vip_receipt_waiting.discard(uid)
+    await message.answer("✅ Расид ба администратор фиристода шуд. Ҷавоб баъди санҷиш меояд.")
+
+@vip_dp.callback_query(lambda c:c.data and c.data.startswith(("vipok_","vipno_")))
+async def vip_review(call:CallbackQuery):
+    if call.from_user.id!=VIP_ADMIN_ID: await call.answer("Дастрасӣ манъ аст.",show_alert=True); return
+    approve=call.data.startswith("vipok_"); rid=int(call.data.split("_",1)[1])
+    req=await pool.fetchrow("SELECT * FROM vip_payment_requests WHERE id=$1 AND status='pending' AND receipt_file_id IS NOT NULL",rid)
+    if not req: await call.answer("Дархост дастрас нест.",show_alert=True); return
+    now=datetime.now(timezone.utc)
+    if approve:
+        old=await pool.fetchrow("SELECT expires_at FROM vip_subscriptions WHERE user_id=$1",req["user_id"])
+        try: base=max(now,datetime.fromisoformat(old["expires_at"])) if old else now
+        except Exception: base=now
+        end=base+timedelta(days=30)
+        await pool.execute("""INSERT INTO vip_subscriptions(user_id,starts_at,expires_at,status,approved_by) VALUES($1,$2,$3,'active',$4)
+          ON CONFLICT(user_id) DO UPDATE SET starts_at=excluded.starts_at,expires_at=excluded.expires_at,status='active',approved_by=excluded.approved_by""",
+          req["user_id"],now.isoformat(),end.isoformat(),VIP_ADMIN_ID)
+        await pool.execute("UPDATE vip_payment_requests SET status='approved' WHERE id=$1",rid)
+        await vip_bot.send_message(req["user_id"],"🎉 Пардохт тасдиқ шуд. VIP барои 30 рӯз фаъол аст.")
+        await call.message.edit_caption((call.message.caption or "")+"\n\nAPPROVED")
+    else:
+        await pool.execute("UPDATE vip_payment_requests SET status='rejected' WHERE id=$1",rid)
+        await vip_bot.send_message(req["user_id"],"Пардохт тасдиқ нашуд. Бо @ehson_o9 тамос гир.")
+        await call.message.edit_caption((call.message.caption or "")+"\n\nREJECTED")
+    await call.answer("Анҷом ёфт.")
+
+def vip_parse_episode(text_value):
+    raw=tg_text(text_value or "")
+    m=re.search(r"(?:қисм(?:и)?|кисм(?:и)?|серия|episode|ep\\.?)\\s*[№#-]?\\s*(\\d{1,3})",raw,re.I)
+    if not m: m=re.search(r"(?:^|\\n)\\s*(\\d{1,3})\\s*(?:қисм|кисм|серия)",raw,re.I)
+    if not m: return None
+    title=extract_series_title(type("Msg",(),{"message":raw})())
+    return (title,int(m.group(1))) if title else None
+
+async def import_vip_source_message(event):
+    try:
+        msg=event.message
+        if not msg or getattr(msg,"out",False) or not is_actual_video(msg): return
+        parsed=vip_parse_episode(getattr(msg,"message",""))
+        if not parsed:
+            log.warning("VIP video skipped: title/episode not parsed for %s/%s",event.chat_id,msg.id); return
+        title,num=parsed; entity=await user_client.get_entity(event.chat_id)
+        norm=normalize_series_name(title)
+        series=await pool.fetchrow("SELECT * FROM vip_series WHERE normalized_title=$1 AND status='collecting' ORDER BY id DESC LIMIT 1",norm)
+        if not series:
+            await pool.execute("INSERT INTO vip_series(title,normalized_title) VALUES($1,$2)",title,norm)
+            series=await pool.fetchrow("SELECT * FROM vip_series WHERE normalized_title=$1 ORDER BY id DESC LIMIT 1",norm)
+        f=getattr(msg,"file",None); doc=getattr(msg,"document",None)
+        fingerprint=str(getattr(doc,"id",""))+":"+str(getattr(f,"size",0))+":"+str(getattr(f,"duration",0))
+        archived=await user_client.forward_messages(entity=DATABASE_CHANNEL,messages=msg,from_peer=entity)
+        if isinstance(archived,list): archived=archived[0]
+        await pool.execute("""INSERT OR IGNORE INTO vip_episodes(series_id,source_chat_id,source_message_id,episode_number,duration,file_size,fingerprint,archive_message_id,source_date,status)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'stored')""",
+          series["id"],int(event.chat_id),int(msg.id),num,int(getattr(f,"duration",0) or 0),
+          int(getattr(f,"size",0) or 0),fingerprint,int(archived.id),msg.date.isoformat() if msg.date else None)
+        log.info("VIP episode archived: series=%s ep=%s",series["id"],num)
+    except Exception: log.exception("VIP source ingest failed")
+
+@vip_dp.message(Command("vip_series"))
+async def vip_series_list(message:Message):
+    if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
+    async with pool.lock:
+        cur=await pool.connection.execute("SELECT id,title,status FROM vip_series ORDER BY id DESC LIMIT 30")
+        rows=await cur.fetchall()
+    await message.answer("\n".join(f"{r['id']}. {r['title']} — {r['status']}" for r in rows) or "Ҳоло сериал нест.")
+
+@vip_dp.message(Command("vip_complete"))
+async def vip_complete(message:Message):
+    if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
+    parts=(message.text or "").split()
+    if len(parts)!=2 or not parts[1].isdigit(): await message.answer("Истифода: /vip_complete ID"); return
+    sid=int(parts[1]); series=await pool.fetchrow("SELECT * FROM vip_series WHERE id=$1",sid)
+    if not series: await message.answer("Сериал ёфт нашуд."); return
+    async with pool.lock:
+        cur=await pool.connection.execute("SELECT id,episode_number FROM vip_episodes WHERE series_id=? AND status='stored' ORDER BY episode_number",(sid,))
+        eps=await cur.fetchall()
+    nums=[e["episode_number"] for e in eps]
+    if not nums or nums!=list(range(1,max(nums)+1)):
+        await message.answer("❌ Қисмҳо пайдарпай нестанд; нашр қатъ шуд."); return
+    await pool.execute("UPDATE vip_series SET status='complete' WHERE id=$1",sid)
+    for ep in eps:
+        link="https://t.me/"+VIP_BOT_USERNAME+"?start=ep_"+str(ep["id"])
+        try:
+            await vip_bot.send_message(DESTINATION_CHANNEL,
+              "💎 <b>VIP</b>\n🎬 "+html.escape(series["title"])+"\n📺 Қисми "+str(ep["episode_number"])+"\n\n▶️ <a href='"+link+"'>ТАМОШО КАРДАН</a>",parse_mode="HTML")
+            await pool.execute("UPDATE vip_episodes SET status='published' WHERE id=$1",ep["id"])
+        except Exception:
+            log.exception("VIP publish failed ep=%s",ep["id"]); break
+    await message.answer("Амалиёти нашр анҷом ёфт. Шумораи қисмҳо: "+str(len(eps)))
+
+@app.post("/vip/telegram/webhook")
+async def vip_webhook(request:Request,x_telegram_bot_api_secret_token:str|None=Header(default=None)):
+    if not vip_bot or not VIP_WEBHOOK_SECRET: raise HTTPException(status_code=503,detail="VIP bot is not configured")
+    if x_telegram_bot_api_secret_token!=VIP_WEBHOOK_SECRET: raise HTTPException(status_code=403,detail="Invalid VIP webhook secret")
+    try:
+        upd=Update.model_validate(await request.json(),context={"bot":vip_bot})
+        await vip_dp.feed_update(vip_bot,upd)
+    except Exception:
+        log.exception("VIP webhook processing failed"); raise HTTPException(status_code=400,detail="Invalid VIP update")
+    return JSONResponse({"ok":True})
+
+
 async def process_telegram_update(update):
     async with update_semaphore:
         update_id=getattr(update,"update_id",None)
@@ -1360,6 +1545,15 @@ async def lifespan(app:FastAPI):
     if webhook_info.url != target_webhook:
         raise RuntimeError("Telegram webhook URL verification failed")
     log.info("Telegram webhook ready: %s", target_webhook)
+    if vip_bot:
+        vip_me=await vip_bot.get_me()
+        if vip_me.username: VIP_BOT_USERNAME=vip_me.username
+        vip_target=PUBLIC_URL+"/vip/telegram/webhook"
+        await vip_bot.set_webhook(url=vip_target,secret_token=VIP_WEBHOOK_SECRET,allowed_updates=["message","callback_query"],drop_pending_updates=False)
+        vip_info=await vip_bot.get_webhook_info()
+        if vip_info.url!=vip_target: raise RuntimeError("VIP webhook URL verification failed")
+        log.info("VIP webhook ready: @%s",VIP_BOT_USERNAME)
+    else: log.warning("VIP_BOT_TOKEN absent; VIP bot disabled.")
     log.info("Channel config: source=%r archive=%r target=%r subscription_channels=%r",
              SOURCE_CHANNEL,DATABASE_CHANNEL,DESTINATION_CHANNEL,SUBSCRIPTION_CHANNELS)
     log.info("GEM SERIES started; database_mode=%s db_path=%s", "sqlite" if pool is not None else "unavailable",DB_PATH)
@@ -1387,6 +1581,7 @@ async def lifespan(app:FastAPI):
         # Keep the webhook registered during shutdown. An old/restarting
         # Space process must not erase the webhook configured by its replacement.
         await bot.session.close()
+        if vip_bot: await vip_bot.session.close()
         if pool:
             await pool.close()
 
@@ -1424,7 +1619,7 @@ async def health():
             "telegram_queue_size":update_queue.qsize(),
             "telegram_webhook":webhook,
             "source_bot_cooldown_seconds":source_bot_cooldown_remaining(),
-            "source":"@"+str(SOURCE_CHANNEL).lstrip("@")}
+            "source":"@"+str(SOURCE_CHANNEL).lstrip("@"),"vip_bot_configured":bool(vip_bot and VIP_WEBHOOK_SECRET),"vip_sources_configured":len(VIP_SOURCE_CHANNELS)}
 
 
 def owner_key_ok(request: Request):
