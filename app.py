@@ -256,10 +256,13 @@ def published_caption(msg):
     ])
     return "\n".join(out)[:1024]
 
-def published_keyboard(msg):
-    source_id=int(utils.get_peer_id(getattr(msg,"chat",None))) if getattr(msg,"chat",None) else int(getattr(msg,"peer_id",0) or 0)
-    post_id=int(getattr(msg,"id",0) or 0)
-    deep_link=f"https://t.me/{BOT_USERNAME}?start=post_{source_id}_{post_id}"
+def archive_start_signature(archive_message_id):
+    return hashlib.sha256((WEBHOOK_SECRET+"|archive|"+str(int(archive_message_id))).encode()).hexdigest()[:12]
+
+def published_keyboard(msg, archive_message_id):
+    archive_id=int(archive_message_id)
+    signature=archive_start_signature(archive_id)
+    deep_link=f"https://t.me/{BOT_USERNAME}?start=video_{archive_id}_{signature}"
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="▶️ ТАМОШО КАРДАН",url=deep_link)
     ]])
@@ -585,7 +588,7 @@ async def process_source_message(msg, source_entity, source_id):
         if poster_bytes:
             sent=await bot.send_photo(chat_id=DESTINATION_CHANNEL,
                 photo=BufferedInputFile(poster_bytes,filename=f"gem-{source_mid}.jpg"),
-                caption=caption,parse_mode="HTML",reply_markup=published_keyboard(msg))
+                caption=caption,parse_mode="HTML",reply_markup=published_keyboard(msg,archive_id))
         else:
             log.warning("No poster available; publishing metadata-only card for %s/%s",source_id,source_mid)
             sent=await bot.send_message(chat_id=DESTINATION_CHANNEL,text=caption,
@@ -848,53 +851,70 @@ async def series_import_request(message:Message):
         await message.answer(result)
     except Exception:
         log.exception("Manual /series import failed")
-        await message.answer("❌ Ҳангоми ҷустуҷӯ ё ворид кардани сериал хато шуд. Логҳои Space-ро санҷ.")
-
-@dp.message(CommandStart())
-async def start_handler(message:Message):
+        await message.async def start_handler(message:Message):
     args=(message.text or "").split(maxsplit=1)
     payload=args[1] if len(args)>1 else ""
-    match=re.fullmatch(r"post_(-?\d+)_([0-9]+)",payload)
-    if not match:
+    video_match=re.fullmatch(r"video_([0-9]+)_([a-f0-9]{12})",payload)
+    legacy_match=re.fullmatch(r"post_(-?\\d+)_([0-9]+)",payload)
+    if not video_match and not legacy_match:
         greeting=(
-            "👋 Асалому алайкум!\n\n"
-            "🎬 <b>Хуш омадед ба GEM SERIES!</b>\n\n"
-            "Барои гирифтани филм ё қисми сериал, аз канали GEM SERIES тугмаи «ТАМОШО КАРДАН»-ро пахш кунед.\n\n"
+            "👋 Асалому алайкум!\\n\\n"
+            "🎬 <b>Хуш омадед ба GEM SERIES!</b>\\n\\n"
+            "Барои гирифтани филм ё қисми сериал, аз канали GEM SERIES тугмаи «ТАМОШО КАРДАН»-ро пахш кунед.\\n\\n"
             "▶️ Видео мустақиман дар ҳамин бот фиристода мешавад."
         )
         await message.answer(tg_text(greeting),parse_mode="HTML",reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[[InlineKeyboardButton(text="🎬 КАНАЛИ GEM SERIES",url=OWN_CHANNEL_URL)]]))
         log.info("Handled /start: user=%s chat=%s",message.from_user.id,message.chat.id)
         return
-    key=(int(match.group(1)),int(match.group(2)))
-    log.info("Watch deep-link received: user=%s chat=%s source=%s/%s",
-             message.from_user.id,message.chat.id,key[0],key[1])
+
+    archive_message_id=None
+    delivery_caption=None
+    legacy_key=None
+    if video_match:
+        archive_message_id=int(video_match.group(1))
+        expected=archive_start_signature(archive_message_id)
+        if not __import__("hmac").compare_digest(video_match.group(2),expected):
+            await message.answer("⚠️ Истиноди видео нодуруст аст.")
+            return
+        log.info("Direct archive link: user=%s archive_message_id=%s",
+                 message.from_user.id,archive_message_id)
+    else:
+        legacy_key=(int(legacy_match.group(1)),int(legacy_match.group(2)))
+        log.info("Legacy watch link: user=%s source=%s/%s",
+                 message.from_user.id,legacy_key[0],legacy_key[1])
+
     if not await subscription_ok(message.from_user.id):
-        log.info("Watch request blocked by subscription: user=%s source=%s/%s",
-                 message.from_user.id,key[0],key[1])
         await message.answer(
-            "🔒 Барои гирифтани видео аввал ба канали TM SCORE обуна шавед.\n\nПас аз обуна тугмаи санҷишро пахш кунед.",
-            reply_markup=join_keyboard(key))
+            "🔒 Барои гирифтани видео аввал ба канали TM SCORE обуна шавед.\\n\\nПас аз обуна тугмаи санҷишро пахш кунед.",
+            reply_markup=join_keyboard(legacy_key))
         return
-    row=await pool.fetchrow("""
-      SELECT database_message_id,caption FROM gem_posts
-      WHERE source_chat_id=$1 AND source_message_id=$2 AND status='published'
-    """,*key)
-    if not row or not row["database_message_id"]:
-        log.error("Watch request has no published archive row: user=%s source=%s/%s",
-                  message.from_user.id,key[0],key[1])
-        await message.answer("⚠️ Видеои ин сериал ҳоло дар бойгонӣ дастрас нест. Лутфан баъдтар кӯшиш кунед.")
-        return
-    log.info("Delivering archived video: user=%s source=%s/%s archive_message_id=%s",
-             message.from_user.id,key[0],key[1],row["database_message_id"])
+
+    if archive_message_id is None:
+        row=await pool.fetchrow("""
+          SELECT database_message_id,caption FROM gem_posts
+          WHERE source_chat_id=$1 AND source_message_id=$2 AND status='published'
+        """,*legacy_key)
+        if not row or not row["database_message_id"]:
+            await message.answer("⚠️ Видеои ин сериал ҳоло дар бойгонӣ дастрас нест. Лутфан баъдтар кӯшиш кунед.")
+            return
+        archive_message_id=int(row["database_message_id"])
+        delivery_caption=row["caption"] or None
+
+    log.info("Delivering archived video: user=%s archive_message_id=%s",
+             message.from_user.id,archive_message_id)
     try:
         sent=await bot.copy_message(chat_id=message.chat.id,from_chat_id=DATABASE_CHANNEL,
-            message_id=row["database_message_id"],caption=row["caption"] or None,parse_mode="HTML")
-        log.info("Video delivered successfully: user=%s source=%s/%s delivered_message_id=%s",
-                 message.from_user.id,key[0],key[1],sent.message_id)
+            message_id=archive_message_id,caption=delivery_caption,
+            parse_mode="HTML" if delivery_caption else None)
+        log.info("Video delivered successfully: user=%s archive_message_id=%s delivered_message_id=%s",
+                 message.from_user.id,archive_message_id,sent.message_id)
     except Exception:
-        log.exception("Could not deliver archived video: user=%s source=%s/%s archive_message_id=%s",
-                      message.from_user.id,key[0],key[1],row["database_message_id"])
+        log.exception("Video delivery failed: user=%s archive_message_id=%s",
+                      message.from_user.id,archive_message_id)
+        await message.answer("❌ Видео ҳоло фиристода нашуд. Лутфан каме пас кӯшиш кунед.")
+
+ge_id"])
         await message.answer("❌ Видео фиристода нашуд. Хатогӣ сабт шуд; каме пас аз нав кӯшиш кунед.")
 
 async def process_telegram_update(update):
