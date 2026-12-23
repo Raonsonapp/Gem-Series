@@ -267,6 +267,13 @@ def published_keyboard(msg, archive_message_id):
         InlineKeyboardButton(text="▶️ ТАМОШО КАРДАН",url=deep_link)
     ]])
 
+def join_archive_keyboard(archive_message_id, signature):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📢 Обуна шудан ба TM SCORE",url=SUBSCRIPTION_URL)],
+        [InlineKeyboardButton(text="✅ Санҷидани обуна",
+            callback_data=f"watch_archive:{int(archive_message_id)}:{signature}")]
+    ])
+
 def join_keyboard(key=None):
     rows=[[InlineKeyboardButton(text="📢 Обуна шудан ба TM SCORE",url=SUBSCRIPTION_URL)]]
     if key:
@@ -306,7 +313,19 @@ async def send_latest_video(chat_id):
 async def check_subscription_callback(query: CallbackQuery):
     # Acknowledge the button immediately so Telegram does not keep it spinning.
     post_key = None
+    archive_watch = None
     wants_latest = query.data == "latest_series"
+    if (query.data or "").startswith("watch_archive:"):
+        try:
+            _, archive_id, signature = query.data.split(":", 2)
+            archive_id=int(archive_id)
+            if not __import__("hmac").compare_digest(signature,archive_start_signature(archive_id)):
+                await query.answer("Истиноди видео нодуруст аст.",show_alert=True)
+                return
+            archive_watch=archive_id
+        except (TypeError,ValueError):
+            await query.answer("Дархост нодуруст аст.",show_alert=True)
+            return
     if (query.data or "").startswith("check_post:"):
         try:
             _, chat_id, message_id = query.data.split(":", 2)
@@ -321,9 +340,21 @@ async def check_subscription_callback(query: CallbackQuery):
         return
 
     if not is_subscribed:
+        keyboard=join_archive_keyboard(archive_watch,archive_start_signature(archive_watch)) if archive_watch else join_keyboard(post_key)
         await query.message.edit_text(
             tg_text("🔒 Барои гирифтани сериал аввал ба канали TM SCORE обуна шавед.\n\nПас аз обуна тугмаи «Санҷидани обуна»-ро пахш кунед."),
-            reply_markup=join_keyboard(post_key))
+            reply_markup=keyboard)
+        return
+
+    if archive_watch is not None:
+        await query.message.edit_text(tg_text("✅ Обуна тасдиқ шуд!\n\n🎬 Видео ба шумо фиристода мешавад."),reply_markup=None)
+        try:
+            await bot.copy_message(chat_id=query.message.chat.id,from_chat_id=DATABASE_CHANNEL,
+                message_id=archive_watch)
+        except Exception:
+            log.exception("Direct archive delivery after subscription failed: user=%s archive=%s",
+                          query.from_user.id,archive_watch)
+            await query.message.answer("❌ Видео ҳоло фиристода нашуд. Лутфан каме пас кӯшиш кунед.")
         return
 
     if post_key:
@@ -887,7 +918,7 @@ async def series_import_request(message:Message):
     if not await subscription_ok(message.from_user.id):
         await message.answer(
             "🔒 Барои гирифтани видео аввал ба канали TM SCORE обуна шавед.\\n\\nПас аз обуна тугмаи санҷишро пахш кунед.",
-            reply_markup=join_keyboard(legacy_key))
+            reply_markup=join_archive_keyboard(archive_message_id,archive_start_signature(archive_message_id)) if archive_message_id is not None else join_keyboard(legacy_key))
         return
 
     if archive_message_id is None:
