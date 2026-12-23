@@ -17,7 +17,7 @@ from aiogram.enums import ChatMemberStatus
 from aiogram.filters import CommandStart
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon import utils
@@ -1383,7 +1383,11 @@ with gr.Blocks(title="GEM SERIES") as demo:
     gpu_check.click(fn=zerogpu_probe, outputs=gpu_result)
     demo.load(fn=gradio_status, outputs=status_box)
 
-app = gr.mount_gradio_app(app, demo, path="/")
+@app.get("/", include_in_schema=False)
+async def app_home():
+    return RedirectResponse(url="/ui", status_code=307)
+
+app = gr.mount_gradio_app(app, demo, path="/ui")
 
 def report_zerogpu_startup():
     """Report registered @spaces.GPU handlers when using a mounted Gradio app."""
