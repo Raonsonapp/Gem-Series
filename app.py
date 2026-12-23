@@ -31,7 +31,14 @@ log=logging.getLogger("gem-series")
 BOT_TOKEN=os.environ["BOT_TOKEN"]
 DB_PATH=os.getenv("GEM_DB_PATH","/data/gem_series.db")
 WEBHOOK_SECRET=os.environ["WEBHOOK_SECRET"]
-PUBLIC_URL=os.environ["PUBLIC_URL"].rstrip("/")
+# Hugging Face provides the canonical hostname at runtime. Prefer it over a stale
+# manually configured PUBLIC_URL, which can make Telegram receive HTTP 404.
+SPACE_HOST=os.getenv("SPACE_HOST","").strip()
+_configured_public_url=os.getenv("PUBLIC_URL","").strip().rstrip("/")
+PUBLIC_URL=("https://"+SPACE_HOST if SPACE_HOST else _configured_public_url)
+if not PUBLIC_URL:
+    raise RuntimeError("Set PUBLIC_URL or let Hugging Face provide SPACE_HOST")
+
 API_ID=int(os.environ["TELEGRAM_API_ID"])
 API_HASH=os.environ["TELEGRAM_API_HASH"]
 BOT_USERNAME=os.getenv("BOT_USERNAME","GEMSERIESTVBOT").lstrip("@")
@@ -1099,33 +1106,30 @@ async def telegram_worker_supervisor():
             await asyncio.sleep(2)
 
 async def keepalive_worker():
-    """Check app health and restore Telegram webhook if it was cleared."""
-    url=f"{PUBLIC_URL}/health"
+    """Check webhook state without routing a self-request through the public HF proxy."""
     target_webhook=f"{PUBLIC_URL}/telegram/webhook"
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        while True:
-            await asyncio.sleep(600)
-            try:
-                response=await client.get(url)
-                info=await bot.get_webhook_info()
-                if info.url != target_webhook:
-                    log.error("Webhook watchdog: expected=%s actual=%s; restoring",target_webhook,info.url)
-                    await bot.set_webhook(
-                        url=target_webhook,
-                        secret_token=WEBHOOK_SECRET,
-                        allowed_updates=["message","callback_query"],
-                        drop_pending_updates=False
-                    )
-                    info=await bot.get_webhook_info()
-                log.info(
-                    "10-minute heartbeat: health_http=%s webhook_ok=%s pending=%s last_error=%s",
-                    response.status_code, info.url==target_webhook,
-                    info.pending_update_count, info.last_error_message
+    while True:
+        await asyncio.sleep(600)
+        try:
+            info=await bot.get_webhook_info()
+            if info.url != target_webhook:
+                log.error("Webhook watchdog: expected=%s actual=%s; restoring",target_webhook,info.url)
+                await bot.set_webhook(
+                    url=target_webhook,
+                    secret_token=WEBHOOK_SECRET,
+                    allowed_updates=["message","callback_query"],
+                    drop_pending_updates=False
                 )
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                log.exception("10-minute heartbeat/webhook watchdog failed")
+                info=await bot.get_webhook_info()
+            log.info(
+                "10-minute heartbeat: webhook_ok=%s expected=%s actual=%s pending=%s last_error=%s",
+                info.url==target_webhook, target_webhook, info.url,
+                info.pending_update_count, info.last_error_message
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("10-minute heartbeat/webhook watchdog failed")
 
 @asynccontextmanager
 async def lifespan(app:FastAPI):
@@ -1154,6 +1158,8 @@ async def lifespan(app:FastAPI):
     if pool is not None:
         await start_mtproto_listener()
     target_webhook=f"{PUBLIC_URL}/telegram/webhook"
+    log.info("Resolved public host: SPACE_HOST=%r PUBLIC_URL=%s webhook_target=%s",
+             SPACE_HOST,PUBLIC_URL,target_webhook)
     # Always re-apply the complete webhook configuration. Checking only the URL
     # leaves stale secret_token / allowed_updates in place after Space restarts.
     await bot.set_webhook(
