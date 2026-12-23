@@ -1297,13 +1297,13 @@ async def vip_status(call:CallbackQuery):
     await call.message.answer("✅ VIP фаъол то "+row["expires_at"] if vip_active(row) else "❌ Обунаи фаъол нест.",reply_markup=vip_keyboard())
     await call.answer()
 
-@vip_dp.message(lambda m: bool(m.from_user and m.from_user.id in vip_receipt_waiting) and bool(m.photo or m.document))
+@vip_dp.message(lambda m: bool(m.from_user and (m.photo or m.document)))
 async def vip_receipt(message:Message):
     uid=int(message.from_user.id); photo=bool(message.photo)
     fid=message.photo[-1].file_id if photo else message.document.file_id
     kind="photo" if photo else "document"
     req=await pool.fetchrow("SELECT id FROM vip_payment_requests WHERE user_id=$1 AND status='pending' ORDER BY id DESC LIMIT 1",uid)
-    if not req: await message.answer("Аввал хариди VIP-ро интихоб кун."); return
+    if not req: return
     await pool.execute("UPDATE vip_payment_requests SET receipt_file_id=$2,receipt_type=$3 WHERE id=$1",req["id"],fid,kind)
     kb=InlineKeyboardMarkup(inline_keyboard=[[
       InlineKeyboardButton(text="✅ Тасдиқ",callback_data="vipok_"+str(req["id"])),
