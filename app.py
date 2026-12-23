@@ -22,6 +22,8 @@ from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon import utils
 from telethon.errors import SessionPasswordNeededError, FloodWaitError
+from telethon.tl.functions.channels import JoinChannelRequest
+from telethon.tl.functions.messages import ImportChatInviteRequest
 from cryptography.fernet import Fernet
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),
@@ -211,6 +213,47 @@ def extract_source_bot_start(msg):
     return None
 
 
+async def join_sponsor_channel_from_response(response):
+    """Join only a Telegram channel explicitly linked in the source bot's sponsor gate."""
+    buttons=getattr(response,"buttons",None) or []
+    links=[]
+    for row in buttons:
+        for button in row:
+            url=(getattr(button,"url",None) or "").strip()
+            label=(getattr(button,"text","") or "").strip().lower()
+            if url and "t.me/" in url.lower() and any(x in label for x in (
+                "обуна","подпис","subscribe","канал","channel","join"
+            )):
+                links.append((label,url))
+    for label,url in links:
+        match=re.search(r"(?:https?://)?t\.me/(?:joinchat/|\+)([A-Za-z0-9_-]+)",url,re.I)
+        if match:
+            invite_hash=match.group(1)
+            try:
+                await user_client(ImportChatInviteRequest(invite_hash))
+                log.info("SPONSOR AUTO JOIN SUCCESS: private invite joined")
+                return True
+            except Exception as exc:
+                # Already a member is a successful state; other errors are logged.
+                if "already" in str(exc).lower() or "participant" in str(exc).lower():
+                    return True
+                log.warning("SPONSOR AUTO JOIN FAILED: private invite: %s",type(exc).__name__)
+                continue
+        match=re.search(r"(?:https?://)?t\.me/([A-Za-z0-9_]{5,})",url,re.I)
+        if match and not match.group(1).lower().endswith("bot"):
+            username=match.group(1)
+            try:
+                entity=await user_client.get_entity("@"+username)
+                await user_client(JoinChannelRequest(entity))
+                log.info("SPONSOR AUTO JOIN SUCCESS: @%s",username)
+                return True
+            except Exception as exc:
+                if "already" in str(exc).lower() or "participant" in str(exc).lower():
+                    return True
+                log.warning("SPONSOR AUTO JOIN FAILED: @%s: %s",username,type(exc).__name__)
+    return False
+
+
 def source_bot_cooldown_remaining():
     return max(0, int(source_bot_cooldown_until-time.monotonic()))
 
@@ -249,6 +292,35 @@ async def fetch_video_from_source_bot(source_msg):
                 log.info("WATCH FLOW RESPONSE: post=%s step=%s message_id=%s text=%r",
                          post_id,attempt,getattr(response,"id",None),body[:240])
                 buttons=getattr(response,"buttons",None) or []
+                # If the free source bot gates the episode behind its sponsor channel,
+                # join that explicitly linked channel from the connected Telegram account,
+                # then press the source bot's membership-check button.
+                body_low=body.lower()
+                sponsor_gate=any(word in body_low for word in (
+                    "обуна шавед","обуна шав","подпишитесь","подписаться",
+                    "subscribe to","join the channel","каналро обуна"
+                ))
+                if sponsor_gate and buttons:
+                    joined=await join_sponsor_channel_from_response(response)
+                    if joined:
+                        verified=False
+                        for ri,row in enumerate(buttons):
+                            for ci,button in enumerate(row):
+                                label=(getattr(button,"text","") or "").lower()
+                                if any(word in label for word in (
+                                    "санҷ","провер","check","обуна шудам","подписался"
+                                )):
+                                    try:
+                                        await response.click(ri,ci)
+                                        log.info("SPONSOR MEMBERSHIP CHECK CLICKED: post=%s",post_id)
+                                        verified=True
+                                        break
+                                    except Exception:
+                                        log.exception("SPONSOR MEMBERSHIP CHECK FAILED: post=%s",post_id)
+                            if verified:
+                                break
+                        if verified:
+                            continue
                 clicked=False
                 for row_index,row in enumerate(buttons):
                     for col_index,button in enumerate(row):
@@ -1252,6 +1324,16 @@ async def lifespan(app:FastAPI):
     if me.username:
         BOT_USERNAME=me.username
     log.info("Bot identity verified: @%s",BOT_USERNAME)
+    try:
+        await bot.set_my_description(
+            description="🎬 GEM SERIES — Ҷаҳони сериалҳо!\\n\\n🍿 Тамошои сериалҳои гуногун бо дубляжи форсӣ ва сифати HD.\\n🎞 Қисмҳои нав мунтазам илова мешаванд.\\n▶️ Аз каталог сериалро интихоб кунед ё тугмаи «ТАМОШО КАРДАН»-ро пахш намоед.\\n❤️ Сериалҳои дӯстдоштаатонро осон тамошо кунед!"
+        )
+        await bot.set_my_short_description(
+            short_description="🎬 Сериалҳо бо дубляжи форсӣ ва сифати HD."
+        )
+        log.info("GEM SERIES bot profile descriptions updated")
+    except Exception:
+        log.exception("Could not update Telegram bot profile descriptions")
     update_worker_task=asyncio.create_task(telegram_worker_supervisor(),name="telegram-update-worker-supervisor")
     heartbeat_task=asyncio.create_task(keepalive_worker(),name="ten-minute-heartbeat")
     log.info("Telegram update worker supervisor started")
