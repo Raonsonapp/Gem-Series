@@ -297,6 +297,14 @@ def welcome_keyboard():
     ])
 
 async def send_latest_video(chat_id):
+    if pool is None:
+        await bot.send_message(chat_id,
+            "🎬 Барои дидани қисмҳои сериал ба канали GEM SERIES гузаред. "
+            "Тугмаи «ТАМОШО КАРДАН»-и пости нав видеоро мустақим аз архив мефиристад.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🎬 КАНАЛИ GEM SERIES",url=OWN_CHANNEL_URL)]
+            ]))
+        return False
     row=await pool.fetchrow("""
       SELECT database_message_id,caption FROM gem_posts
       WHERE status='published' AND database_message_id IS NOT NULL
@@ -623,7 +631,7 @@ async def process_source_message(msg, source_entity, source_id):
         else:
             log.warning("No poster available; publishing metadata-only card for %s/%s",source_id,source_mid)
             sent=await bot.send_message(chat_id=DESTINATION_CHANNEL,text=caption,
-                parse_mode="HTML",reply_markup=published_keyboard(msg))
+                parse_mode="HTML",reply_markup=published_keyboard(msg,archive_id))
         await pool.execute("""
           UPDATE gem_posts SET database_message_id=$3,published_message_id=$4,
           poster_message_id=$4,status='published'
