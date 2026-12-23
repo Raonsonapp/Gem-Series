@@ -12,13 +12,13 @@ pinned: false
 
 # GEM SERIES BOT
 
-Independent film/series importer. It uses its own Neon PostgreSQL project and an MTProto listener. It does not depend on Popular-Anime-Bot.
+Independent film/series importer. It uses a persistent SQLite database on the Hugging Face Storage Bucket mounted at `/data`, plus an MTProto listener. It does not depend on Popular-Anime-Bot.
 
 ## Hugging Face Space secrets
 
 Required:
 - `BOT_TOKEN`
-- `DATABASE_URL` — connection string from the new `gem-series-db` Neon project
+- `GEM_DB_PATH` (optional; default `/data/gem_series.db`, stored on the mounted Storage Bucket)
 - `WEBHOOK_SECRET` — random long secret used only for Telegram webhook validation
 - `PUBLIC_URL` — full HTTPS URL of this Space
 - `TELEGRAM_API_ID`
@@ -36,9 +36,7 @@ Optional:
 
 ## One-time MTProto session setup
 
-The user-account listener is needed because the source channel is not owned by this bot and the bot cannot be added there. The session is stored in the dedicated PostgreSQL table `gem_listener_sessions`; there is no `TELETHON_SESSION` Hugging Face secret.
-
-Run `tools/setup_mtproto_session.py` once on a trusted computer with Python and the requirements installed. Set `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, and the new GEM SERIES `DATABASE_URL` in that local terminal environment. The script asks for the Telegram phone and login code locally and writes the resulting session into the GEM SERIES database. Never paste login codes or session strings into chat or GitHub.
+The user-account listener is needed because the source channel is not owned by this bot and the bot cannot be added there. The encrypted session is stored in `/data/gem_series.db` on the attached Storage Bucket. After the first deployment, open `/owner` on the Space, enter the owner admin key and Telegram phone, then verify the Telegram login code there. The session is encrypted with `TELETHON_SESSION_ENCRYPTION_KEY`. Never paste login codes, admin keys, or session strings into chat or GitHub.
 
 ## Telegram permissions
 
@@ -51,6 +49,6 @@ Run `tools/setup_mtproto_session.py` once on a trusted computer with Python and 
 
 ## Runtime
 
-On startup the app creates its own `gem_posts` and `gem_listener_sessions` tables in the new Neon database. Check `/health` for database and listener status. A healthy web process does not mean the MTProto listener is active: `listener_connected` must be true.
+On startup the app creates `gem_posts` and `gem_listener_sessions` in the persistent SQLite file at `/data/gem_series.db`. Check `/health` for database and listener status. A healthy web process does not mean the MTProto listener is active: `listener_connected` must be true. Existing video deep links use Telegram archive message IDs directly and do not require a database lookup at delivery time.
 
-Free hosting may sleep or restart; persistent Neon storage keeps records and the Telegram session, but does not guarantee 24/7 process uptime.
+The attached Storage Bucket keeps the database across Space restarts. It does not keep the Python process running 24/7; Hugging Face sleep/compute limits and Telegram rate limits still apply. The previous Neon database is no longer used by the application.
