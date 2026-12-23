@@ -322,7 +322,7 @@ async def check_subscription_callback(query: CallbackQuery):
 
     if not is_subscribed:
         await query.message.edit_text(
-            tg_text("🔒 Барои гирифтани сериал аввал ба канали TM SCORE обуна шавед.\\n\\nПас аз обуна тугмаи «Санҷидани обуна»-ро пахш кунед."),
+            tg_text("🔒 Барои гирифтани сериал аввал ба канали TM SCORE обуна шавед.\n\nПас аз обуна тугмаи «Санҷидани обуна»-ро пахш кунед."),
             reply_markup=join_keyboard(post_key))
         return
 
@@ -855,7 +855,7 @@ async def series_import_request(message:Message):
     args=(message.text or "").split(maxsplit=1)
     payload=args[1] if len(args)>1 else ""
     video_match=re.fullmatch(r"video_([0-9]+)_([a-f0-9]{12})",payload)
-    legacy_match=re.fullmatch(r"post_(-?\\d+)_([0-9]+)",payload)
+    legacy_match=re.fullmatch(r"post_(-?\d+)_([0-9]+)",payload)
     if not video_match and not legacy_match:
         greeting=(
             "👋 Асалому алайкум!\\n\\n"
@@ -914,8 +914,6 @@ async def series_import_request(message:Message):
                       message.from_user.id,archive_message_id)
         await message.answer("❌ Видео ҳоло фиристода нашуд. Лутфан каме пас кӯшиш кунед.")
 
-ge_id"])
-        await message.answer("❌ Видео фиристода нашуд. Хатогӣ сабт шуд; каме пас аз нав кӯшиш кунед.")
 
 async def process_telegram_update(update):
     async with update_semaphore:
