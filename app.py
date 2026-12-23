@@ -11,7 +11,7 @@ from datetime import datetime, timezone, timedelta
 import re
 from contextlib import asynccontextmanager
 
-import asyncpg
+import aiosqlite
 from aiogram import Bot, Dispatcher
 from aiogram.enums import ChatMemberStatus
 from aiogram.filters import CommandStart
@@ -29,7 +29,7 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),
 log=logging.getLogger("gem-series")
 
 BOT_TOKEN=os.environ["BOT_TOKEN"]
-DATABASE_URL=os.environ["DATABASE_URL"]
+DB_PATH=os.getenv("GEM_DB_PATH","/data/gem_series.db")
 WEBHOOK_SECRET=os.environ["WEBHOOK_SECRET"]
 PUBLIC_URL=os.environ["PUBLIC_URL"].rstrip("/")
 API_ID=int(os.environ["TELEGRAM_API_ID"])
@@ -85,25 +85,91 @@ dp=Dispatcher()
 
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS gem_posts(
- source_chat_id BIGINT NOT NULL,
- source_message_id BIGINT NOT NULL,
- source_date TIMESTAMPTZ,
+ source_chat_id INTEGER NOT NULL,
+ source_message_id INTEGER NOT NULL,
+ source_date TEXT,
  caption TEXT NOT NULL DEFAULT '',
- database_message_id BIGINT,
- published_message_id BIGINT,
- poster_message_id BIGINT,
+ database_message_id INTEGER,
+ published_message_id INTEGER,
+ poster_message_id INTEGER,
  status TEXT NOT NULL DEFAULT 'received',
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  PRIMARY KEY(source_chat_id,source_message_id)
 );
 CREATE TABLE IF NOT EXISTS gem_listener_sessions(
  session_name TEXT PRIMARY KEY,
  session_data TEXT NOT NULL,
- updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-ALTER TABLE gem_posts ADD COLUMN IF NOT EXISTS poster_message_id BIGINT;
 CREATE INDEX IF NOT EXISTS gem_posts_status_idx ON gem_posts(status);
 """
+
+class SQLitePool:
+    """Small asyncpg-compatible surface backed by one persistent SQLite connection."""
+    def __init__(self, connection):
+        self.connection=connection
+        self.lock=asyncio.Lock()
+        self.closed=False
+
+    def _sql(self, query, args):
+        order=[]
+        def sub(match):
+            order.append(int(match.group(1))-1)
+            return "?"
+        sql=re.sub(r"\$(\d+)",sub,query)
+        sql=re.sub(r"\bNOW\(\)", "CURRENT_TIMESTAMP", sql, flags=re.I)
+        values=tuple(args[i] for i in order) if order else tuple(args)
+        values=tuple(v.isoformat() if isinstance(v,datetime) else v for v in values)
+        return sql,values
+
+    async def execute(self, query, *args):
+        sql,values=self._sql(query,args)
+        async with self.lock:
+            cursor=await self.connection.execute(sql,values)
+            await self.connection.commit()
+            return cursor.rowcount
+
+    async def fetchrow(self, query, *args):
+        sql,values=self._sql(query,args)
+        async with self.lock:
+            cursor=await self.connection.execute(sql,values)
+            row=await cursor.fetchone()
+            return dict(row) if row is not None else None
+
+    async def fetchval(self, query, *args):
+        sql,values=self._sql(query,args)
+        async with self.lock:
+            cursor=await self.connection.execute(sql,values)
+            row=await cursor.fetchone()
+            return row[0] if row is not None else None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+    def acquire(self):
+        return self
+
+    async def close(self):
+        if not self.closed:
+            await self.connection.close()
+            self.closed=True
+
+async def open_database():
+    directory=os.path.dirname(DB_PATH)
+    if directory:
+        os.makedirs(directory,exist_ok=True)
+    connection=await aiosqlite.connect(DB_PATH,timeout=30)
+    connection.row_factory=aiosqlite.Row
+    await connection.execute("PRAGMA journal_mode=WAL")
+    await connection.execute("PRAGMA synchronous=NORMAL")
+    await connection.execute("PRAGMA busy_timeout=30000")
+    await connection.executescript(SCHEMA)
+    await connection.commit()
+    log.info("Persistent SQLite database opened: path=%s",DB_PATH)
+    return SQLitePool(connection)
 
 def extract_source_bot_start(msg):
     """Read the free-video deep link from the source post's actual watch button."""
@@ -703,7 +769,7 @@ async def start_mtproto_listener():
     row=await pool.fetchrow(
       "SELECT session_data FROM gem_listener_sessions WHERE session_name='gem-series-user'")
     if not row:
-        log.error("No MTProto session in PostgreSQL. Channel IDs alone cannot authorize reading the source channel; run the one-time local session setup.")
+        log.error("No MTProto session in persistent SQLite. Complete Telegram setup once at /owner.")
         return
     try:
         session_data=session_cipher().decrypt(row["session_data"].encode("ascii")).decode("utf-8")
@@ -1040,13 +1106,10 @@ async def lifespan(app:FastAPI):
     global pool, update_worker_task, heartbeat_task
     pool=None
     try:
-        pool=await asyncpg.create_pool(DATABASE_URL,min_size=0,max_size=2,command_timeout=10,
-                                       server_settings={"application_name":"gem-series-bot"})
-        async with pool.acquire() as conn:
-            await conn.execute(SCHEMA)
-        log.info("PostgreSQL connected; lightweight pool ready.")
+        pool=await open_database()
+        log.info("Persistent SQLite database ready; Neon is not used.")
     except Exception:
-        log.exception("PostgreSQL unavailable/quota exhausted. Starting bot in degraded mode; direct archive delivery remains enabled.")
+        log.exception("Persistent SQLite database could not be opened at %s.",DB_PATH)
         if pool:
             try:
                 await pool.close()
@@ -1064,8 +1127,6 @@ async def lifespan(app:FastAPI):
     log.info("10-minute health heartbeat scheduled")
     if pool is not None:
         await start_mtproto_listener()
-    else:
-        log.warning("MTProto listener not started because its encrypted session is currently stored in Neon; configure TELETHON_SESSION securely to run DB-independent listener.")
     target_webhook=f"{PUBLIC_URL}/telegram/webhook"
     # Always re-apply the complete webhook configuration. Checking only the URL
     # leaves stale secret_token / allowed_updates in place after Space restarts.
@@ -1086,7 +1147,7 @@ async def lifespan(app:FastAPI):
     log.info("Telegram webhook ready: %s", target_webhook)
     log.info("Channel config: source=%r archive=%r target=%r subscription_channels=%r",
              SOURCE_CHANNEL,DATABASE_CHANNEL,DESTINATION_CHANNEL,SUBSCRIPTION_CHANNELS)
-    log.info("GEM SERIES started; database_mode=%s", "connected" if pool is not None else "degraded")
+    log.info("GEM SERIES started; database_mode=%s db_path=%s", "sqlite" if pool is not None else "unavailable",DB_PATH)
     try:
         yield
     finally:
@@ -1229,7 +1290,7 @@ async def owner_verify_code(request:Request):
         if not await client.is_user_authorized():
             raise HTTPException(status_code=400,detail="Telegram аккаунтро тасдиқ накард.")
         if pool is None:
-            raise HTTPException(status_code=503,detail="Neon ҳоло дастрас нест. Session-ро баъди барқарор шудани база сабт кунед.")
+            raise HTTPException(status_code=503,detail="Базаи маҳаллӣ дастрас нест. Space-ро аз нав оғоз кунед ва /health-ро санҷед.")
         encrypted=session_cipher().encrypt(client.session.save().encode("utf-8")).decode("ascii")
         await pool.execute("""INSERT INTO gem_listener_sessions(session_name,session_data,updated_at)
           VALUES('gem-series-user',$1,NOW())
