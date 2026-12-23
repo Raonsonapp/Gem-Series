@@ -21,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from telethon import TelegramClient, events
 from telethon.sessions import StringSession
 from telethon import utils
-from telethon.errors import SessionPasswordNeededError
+from telethon.errors import SessionPasswordNeededError, FloodWaitError
 from cryptography.fernet import Fernet
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL","INFO"),
@@ -73,6 +73,9 @@ SPONSOR_BOT_URL=os.getenv("SPONSOR_BOT_URL","").strip()
 pool=None
 user_client=None
 pending_login={}
+# Telegram may temporarily rate-limit requests to the external free source bot.
+source_bot_cooldown_until=0.0
+source_bot_cooldown_seconds=0
 # Telegram webhook requests are acknowledged quickly; updates are processed by one worker.
 update_queue=asyncio.Queue(maxsize=1000)
 update_worker_task=None
@@ -201,8 +204,18 @@ def extract_source_bot_start(msg):
     return None
 
 
+def source_bot_cooldown_remaining():
+    return max(0, int(source_bot_cooldown_until-time.monotonic()))
+
+
 async def fetch_video_from_source_bot(source_msg):
-    """Open the free-bot deep link and follow safe watch/quality buttons until video arrives."""
+    """Fetch a free episode, respecting Telegram FloodWait without retry storms."""
+    global source_bot_cooldown_until, source_bot_cooldown_seconds
+    remaining=source_bot_cooldown_remaining()
+    if remaining:
+        log.warning("SOURCE BOT COOLDOWN ACTIVE: @GEMSERIES_ROBOT wait_seconds=%s; skipping request",
+                    remaining)
+        return None, None
     payload=extract_source_bot_start(source_msg)
     if not payload:
         log.warning("Source post %s has no free-bot watch button/link to @GEMSERIES_ROBOT",
@@ -225,7 +238,6 @@ async def fetch_video_from_source_bot(source_msg):
                     log.info("WATCH BUTTON SUCCESS: source post=%s; video_message=%s",
                              post_id,response.id)
                     return response, source_bot
-
                 body=(getattr(response,"message","") or "").strip()
                 log.info("WATCH FLOW RESPONSE: post=%s step=%s message_id=%s text=%r",
                          post_id,attempt,getattr(response,"id",None),body[:240])
@@ -245,6 +257,8 @@ async def fetch_video_from_source_bot(source_msg):
                                 await response.click(row_index,col_index)
                                 clicked=True
                                 break
+                            except FloodWaitError:
+                                raise
                             except Exception:
                                 log.exception("WATCH FLOW BUTTON CLICK FAILED: post=%s button=%r",
                                               post_id,label[:100])
@@ -257,6 +271,13 @@ async def fetch_video_from_source_bot(source_msg):
                     log.info("WATCH FLOW BUTTONS NOT MATCHED: post=%s buttons=%r",post_id,labels)
                 elif not body:
                     log.info("WATCH FLOW EMPTY NON-VIDEO RESPONSE: post=%s step=%s",post_id,attempt)
+    except FloodWaitError as exc:
+        wait_seconds=max(1,int(getattr(exc,"seconds",60)))
+        source_bot_cooldown_seconds=wait_seconds
+        source_bot_cooldown_until=time.monotonic()+wait_seconds
+        log.error("SOURCE BOT FLOOD WAIT: @GEMSERIES_ROBOT requires %s seconds; pausing all source-bot requests",
+                  wait_seconds)
+        return None, source_bot
     except Exception:
         log.exception("Watch-button retrieval failed for source post %s",post_id)
     log.error("WATCH FLOW NO VIDEO: post=%s after up to 8 bot responses",post_id)
@@ -751,6 +772,11 @@ async def import_free_since_start(source_entity):
                 failed += 1
                 log.warning("BACKFILL IMPORT FAILED: source=%s message=%s",
                             source_id,msg.id)
+                remaining=source_bot_cooldown_remaining()
+                if remaining:
+                    log.error("BACKFILL PAUSED: Telegram FloodWait active for %s seconds; stopping scan to prevent repeated requests",
+                              remaining)
+                    break
         except Exception:
             failed += 1
             log.exception("Backfill item failed: source=%s message=%s",source_id,msg.id)
@@ -1196,12 +1222,19 @@ async def health():
         except Exception:
             log.exception("Health database probe failed")
             db_status="unavailable"
+    try:
+        webhook_info=await bot.get_webhook_info()
+        webhook={"url":webhook_info.url,"pending":webhook_info.pending_update_count,
+                 "last_error":webhook_info.last_error_message}
+    except Exception as exc:
+        webhook={"url":None,"pending":None,"last_error":type(exc).__name__}
     return {"status":"degraded" if db_status!="connected" else "healthy","database":db_status,"posts":count,
             "mtproto_session_configured":bool(session),
             "listener_connected":bool(user_client and user_client.is_connected()),
             "telegram_worker_running":bool(update_worker_task and not update_worker_task.done()),
             "telegram_queue_size":update_queue.qsize(),
-            "telegram_webhook":(await bot.get_webhook_info()).url,
+            "telegram_webhook":webhook,
+            "source_bot_cooldown_seconds":source_bot_cooldown_remaining(),
             "source":"@"+str(SOURCE_CHANNEL).lstrip("@")}
 
 
