@@ -33,6 +33,7 @@ Optional:
 - `CHANNEL_URL`
 - `SUBSCRIPTION_URL`
 - `SPONSOR_BOT_URL` (empty by default; sponsor is optional)
+- `GEM_DB_PATH` (optional; default `/data/gem_series.db` on the attached Storage Bucket)
 
 ## One-time MTProto session setup
 
