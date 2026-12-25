@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS gem_listener_sessions(
  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS gem_posts_status_idx ON gem_posts(status);
-CREATE TABLE IF NOT EXISTS vip_series(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,normalized_title TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'collecting',poster_archive_id INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS vip_series(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,normalized_title TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'collecting',poster_archive_id INTEGER,expected_count INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS vip_episodes(id INTEGER PRIMARY KEY AUTOINCREMENT,series_id INTEGER NOT NULL,source_chat_id INTEGER NOT NULL,source_message_id INTEGER NOT NULL,episode_number INTEGER NOT NULL,duration INTEGER DEFAULT 0,file_size INTEGER DEFAULT 0,fingerprint TEXT,archive_message_id INTEGER,source_date TEXT,status TEXT DEFAULT 'stored',UNIQUE(source_chat_id,source_message_id));
 CREATE INDEX IF NOT EXISTS vip_episode_order_idx ON vip_episodes(series_id,episode_number);
 CREATE TABLE IF NOT EXISTS vip_payment_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,receipt_file_id TEXT,receipt_type TEXT,payment_method TEXT,amount REAL NOT NULL DEFAULT 20.0,status TEXT DEFAULT 'pending',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -201,6 +201,8 @@ async def open_database():
     series_columns={row[1] for row in await cur.fetchall()}
     if "poster_archive_id" not in series_columns:
         await connection.execute("ALTER TABLE vip_series ADD COLUMN poster_archive_id INTEGER")
+    if "expected_count" not in series_columns:
+        await connection.execute("ALTER TABLE vip_series ADD COLUMN expected_count INTEGER")
     if "amount" not in columns:
         await connection.execute("ALTER TABLE vip_payment_requests ADD COLUMN amount REAL NOT NULL DEFAULT 20.0")
     await connection.commit()
@@ -1358,6 +1360,7 @@ async def vip_import_series(title,requested,poster_message=None,reply_target=Non
         await pool.execute("INSERT INTO vip_series(title,normalized_title,status) VALUES($1,$2,'collecting')",title,norm)
         series=await pool.fetchrow("SELECT * FROM vip_series WHERE normalized_title=$1 ORDER BY id DESC LIMIT 1",norm)
     sid=int(series["id"])
+    await pool.execute("UPDATE vip_series SET expected_count=$2 WHERE id=$1 AND (expected_count IS NULL OR expected_count<$2)",sid,max(requested))
     if poster_message:
         try:
             copied=await vip_bot.copy_message(DATABASE_CHANNEL,poster_message.chat.id,poster_message.message_id)
@@ -1640,8 +1643,9 @@ async def vip_missing(message:Message):
         rows=await cur.fetchall()
     nums=[int(x["episode_number"]) for x in rows]
     if not nums: await message.answer("Ҳоло қисм нест."); return
-    missing=sorted(set(range(1,max(nums)+1))-set(nums))
-    await message.answer("🎬 "+series["title"]+"\nҚисмҳои сабтшуда: "+", ".join(map(str,nums))+"\nГумшуда: "+(", ".join(map(str,missing)) if missing else "нест"))
+    expected=await pool.fetchval("SELECT expected_count FROM vip_series WHERE id=$1",sid) or max(nums)
+    missing=sorted(set(range(1,int(expected)+1))-set(nums))
+    await message.answer("🎬 "+series["title"]+"\nИнтизорӣ: "+str(expected)+" қисм\nҚисмҳои сабтшуда: "+", ".join(map(str,nums))+"\nГумшуда: "+(", ".join(map(str,missing)) if missing else "нест"))
 
 @vip_dp.message(Command("vip_complete"))
 async def vip_complete(message:Message):
@@ -1654,8 +1658,9 @@ async def vip_complete(message:Message):
         cur=await pool.connection.execute("SELECT id,episode_number FROM vip_episodes WHERE series_id=? AND status='stored' ORDER BY episode_number",(sid,))
         eps=await cur.fetchall()
     nums=[int(e["episode_number"]) for e in eps]
-    if not nums or nums!=list(range(1,max(nums)+1)):
-        await message.answer("❌ Қисмҳо пайдарпай нестанд. /vip_missing ID-ро санҷ."); return
+    expected=int(series.get("expected_count") or (max(nums) if nums else 0))
+    if not nums or nums!=list(range(1,expected+1)):
+        await message.answer("❌ Сериал пурра нест. /vip_missing ID-ро санҷ."); return
     poster_id=series.get("poster_archive_id")
     caption=f"💎 VIP\n🎬 {series['title']}\n📺 {len(eps)} қисм — аз 1 то {max(nums)}"
     kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="▶️ ТАМОШОИ ҲАМАИ ҚИСМҲО",url=f"https://t.me/{VIP_BOT_USERNAME}?start=series_{sid}")]])
