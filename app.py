@@ -1481,10 +1481,11 @@ async def vip_start(message:Message):
             await message.answer("🔒 Барои дидани қисмҳо VIP лозим аст.",reply_markup=vip_keyboard()); return
         await vip_show_episodes(message.chat.id,sid); return
     active=await vip_is_active(message.from_user.id)
+    welcome=("👋 Асалому алайкум!\n\n🎬 Хуш омадед ба GEM SERIES!\n\nБарои гирифтани филм ё қисми сериал, аз канали GEM SERIES тугмаи «ТАМОШО КАРДАН»-ро пахш кунед.\n\n▶️ Видео мустақиман дар ҳамин бот ба шумо фиристода мешавад.")
     if active:
-        await message.answer("💎 <b>GEM SERIES VIP</b>\n\n✅ Обунаи ту фаъол аст. Барои дидани сериалҳо /series-ро пахш кун.",parse_mode="HTML",reply_markup=vip_keyboard())
+        await message.answer(welcome+"\n\n💎 Вазъият: VIP фаъол аст.",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🎬 КАНАЛИ GEM SERIES",url=OWN_CHANNEL_URL)],[InlineKeyboardButton(text="📅 Вазъи обуна",callback_data="vip_status")]]))
     else:
-        await message.answer("💎 <b>GEM SERIES VIP</b>\n\n20 сомонӣ / 30 рӯз.\nБарои фаъол кардан тугмаи харидро пахш кун.",parse_mode="HTML",reply_markup=vip_keyboard())
+        await message.answer(welcome+"\n\n🔒 Барои тамошои постҳои VIP обунаи 20 сомонӣ / 30 рӯзро фаъол кунед.",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🎬 КАНАЛИ GEM SERIES",url=OWN_CHANNEL_URL)],[InlineKeyboardButton(text="💎 Харидани VIP — 20 сомонӣ / 30 рӯз",callback_data="vip_buy")]]))
 
 async def vip_show_episodes(chat_id,sid):
     series=await pool.fetchrow("SELECT * FROM vip_series WHERE id=$1 AND status='published'",sid)
@@ -1612,25 +1613,6 @@ async def vip_database_id(message:Message):
         await message.answer("Пости оддии канали базаи VIP-ро ба ин ҷо Forward кун. Агар Forward манъ бошад, ID-и каналро аз Telegram гир.")
         return
     await message.answer("ID-и базаи VIP: "+str(chat_id)+"\nИн рақамро дар Hugging Face Secrets ҳамчун VIP_DATABASE_CHANNEL_ID гузор. VIP-бот ва ҳисоби MTProto бояд узви канал бошанд.")
-@vip_dp.message(Command("series"))
-async def vip_series_command(message:Message):
-    if not message.from_user: return
-    if message.from_user.id==VIP_ADMIN_ID:
-        if not user_client or not user_client.is_connected():
-            await message.answer("❌ Пайвасти MTProto фаъол нест."); return
-        vip_series_import_waiting.add(message.from_user.id)
-        await message.answer("🎬 Постер ё пости аслии сериалро аз яке аз 7 манбаи VIP ба ин ҷо Forward кун. Дар матн ном ва диапазони қисмҳо бошад, мисол: Номи сериал — қисмҳои 1–20.")
-        return
-    if not await vip_is_active(message.from_user.id):
-        await message.answer("🔒 Барои дидани каталоги VIP аввал обунаро фаъол кун.",reply_markup=vip_keyboard()); return
-    async with pool.lock:
-        cur=await pool.connection.execute("SELECT id,title,(SELECT COUNT(*) FROM vip_episodes e WHERE e.series_id=s.id AND e.status='published') AS episode_count FROM vip_series s WHERE s.status='published' ORDER BY s.created_at DESC LIMIT 50")
-        rows=await cur.fetchall()
-    if not rows:
-        await message.answer("Ҳоло сериалҳои VIP дастрас нестанд."); return
-    buttons=[[InlineKeyboardButton(text=f"🎬 {r['title'][:35]} ({r['episode_count']})",callback_data=f"vip_catalog:{r['id']}")] for r in rows]
-    await message.answer("💎 <b>КАТАЛОГИ GEM SERIES VIP</b>\nСериалро интихоб кун:",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
-
 @vip_dp.message(lambda m: bool(m.from_user and m.from_user.id in vip_series_import_waiting))
 async def vip_series_import_request(message:Message):
     if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
@@ -1706,7 +1688,7 @@ async def vip_complete(message:Message):
     kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="▶️ ТАМОШОИ ҲАМАИ ҚИСМҲО",url=f"https://t.me/{VIP_BOT_USERNAME}?start=series_{sid}")]])
     try:
         if poster_id:
-            sent=await vip_bot.copy_message(DESTINATION_CHANNEL,DATABASE_CHANNEL,int(poster_id),caption=caption,reply_markup=kb)
+            sent=await vip_bot.copy_message(DESTINATION_CHANNEL,VIP_DATABASE_CHANNEL,int(poster_id),caption=caption,reply_markup=kb)
         else:
             sent=await vip_bot.send_message(DESTINATION_CHANNEL,caption,reply_markup=kb)
         await pool.execute("UPDATE vip_series SET status='published' WHERE id=$1",sid)
