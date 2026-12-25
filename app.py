@@ -1676,6 +1676,22 @@ async def vip_admin_receive_title(message:Message):
     vip_manual_import_state[uid]={"series_id":int(row["id"]),"title":title,"phase":"poster"}
     await message.answer("🎬 "+html.escape(title)+"\n\n1️⃣ Постерро фирист.\n2️⃣ Ҳамаи видео-қисмҳоро фирист.\n3️⃣ Дар охир /vip_done навис.",parse_mode="HTML")
 
+@vip_dp.message(Command("series"))
+async def vip_series_batch_command(message:Message):
+    if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
+    parts=(message.text or "").split()
+    if len(parts)!=2 or not parts[1].isdigit() or int(parts[1])<1:
+        await message.answer("Истифода: /series 7 — шумораи видеоҳои ҳамин бор.")
+        return
+    count=int(parts[1])
+    vip_manual_import_state[message.from_user.id]={"phase":"series_batch","expected_batch":count,"received":0}
+    await message.answer(
+        f"🎬 Барои ин бор {count} видео фирист.\n\n"
+        "🆕 СЕРИАЛИ НАВ: аввал як постер фирист ва номи сериалро дар caption-и акс навис; баъд видеоҳо.\n"
+        "➕ ИДОМАИ СЕРИАЛ: постер лозим нест; дар caption-и видеои аввал номи сериал ва рақами қисми навро навис (масалан: Daha 17 — Қисми 8).\n\n"
+        "Бот баъди гирифтани ҳамаи видеоҳо худаш постери сериалро дар канал нашр ё нав мекунад."
+    )
+
 @vip_dp.message(Command("vip_new"))
 async def vip_new_command(message:Message):
     if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
