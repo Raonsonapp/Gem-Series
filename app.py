@@ -1597,6 +1597,16 @@ async def vip_review(call:CallbackQuery):
         await call.message.edit_caption((call.message.caption or "")+"\n\nREJECTED")
     await call.answer("Анҷом ёфт.")
 
+@vip_dp.message(Command("vip_db_id"))
+async def vip_database_id(message:Message):
+    if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
+    origin=getattr(message,"forward_origin",None)
+    chat=getattr(origin,"chat",None) if origin else None
+    chat_id=getattr(chat,"id",None) if chat else None
+    if not chat_id:
+        await message.answer("Пости оддии канали базаи VIP-ро ба ин ҷо Forward кун. Агар Forward манъ бошад, ID-и каналро аз Telegram гир.")
+        return
+    await message.answer("ID-и базаи VIP: "+str(chat_id)+"\nИн рақамро дар Hugging Face Secrets ҳамчун VIP_DATABASE_CHANNEL_ID гузор. VIP-бот ва ҳисоби MTProto бояд узви канал бошанд.")
 @vip_dp.message(Command("series"))
 async def vip_series_command(message:Message):
     if not message.from_user: return
