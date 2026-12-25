@@ -15,7 +15,7 @@ import aiosqlite
 from aiogram import Bot, Dispatcher
 from aiogram.enums import ChatMemberStatus
 from aiogram.filters import CommandStart, Command
-from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
+from aiogram.types import BufferedInputFile, BotCommand, BotCommandScopeChat, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from telethon import TelegramClient, events
@@ -2069,6 +2069,25 @@ async def lifespan(app:FastAPI):
     if vip_bot:
         vip_me=await vip_bot.get_me()
         if vip_me.username: VIP_BOT_USERNAME=vip_me.username
+        await vip_bot.set_my_commands([
+            BotCommand(command="start",description="Менюи асосӣ"),
+            BotCommand(command="help",description="Кӯмак ва фармонҳо"),
+            BotCommand(command="catalog",description="Каталоги сериалҳои VIP"),
+            BotCommand(command="search",description="Ҷустуҷӯи сериал"),
+            BotCommand(command="status",description="Вазъи обуна"),
+            BotCommand(command="buy",description="Харидани VIP"),
+        ])
+        await vip_bot.set_my_commands([
+            BotCommand(command="vip_addseries",description="Иловаи сериал ба рӯйхати VIP"),
+            BotCommand(command="vip_list",description="Рӯйхати сериалҳои VIP"),
+            BotCommand(command="vip_scan",description="Ҷустуҷӯи қисмҳо дар манбаъҳои VIP"),
+            BotCommand(command="vip_new",description="Оғози постер ва ҷамъоварии қисмҳо"),
+            BotCommand(command="vip_done",description="Анҷом ва нашри як постер"),
+            BotCommand(command="vip_cancel",description="Бекор кардани ҷамъоварӣ"),
+            BotCommand(command="vip_sources",description="Манбаъҳои VIP"),
+            BotCommand(command="vip_missing",description="Санҷиши қисмҳои гумшуда"),
+            BotCommand(command="vip_complete",description="Нашри сериали ҷамъшуда"),
+        ],scope=BotCommandScopeChat(chat_id=VIP_ADMIN_ID))
         vip_target=PUBLIC_URL+"/vip/telegram/webhook"
         await vip_bot.set_webhook(url=vip_target,secret_token=VIP_WEBHOOK_SECRET,allowed_updates=["message","callback_query"],drop_pending_updates=False)
         vip_info=await vip_bot.get_webhook_info()
