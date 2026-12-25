@@ -1873,7 +1873,21 @@ async def vip_manual_media_handler(message:Message):
           sid,src_id,src_mid,episode_no,int(getattr(fobj,"duration",0) or 0),
           int(getattr(fobj,"file_size",0) or 0),fingerprint,int(copied.message_id),
           message.date.isoformat() if message.date else None)
-        await message.answer(f"✅ Қисми {episode_no} аз caption-и видео худкор муайян ва сабт шуд. Барои қисми дигар видео фирист ё /vip_done навис.")
+        if state.get("expected_batch"):
+            state["received"]=int(state.get("received",0))+1
+            left=int(state["expected_batch"])-int(state["received"])
+            await message.answer(f"✅ Қисми {episode_no} сабт шуд. Боқӣ: {max(0,left)}")
+            if left<=0:
+                sid=int(state["series_id"])
+                await pool.execute("UPDATE vip_series SET expected_count=(SELECT MAX(episode_number) FROM vip_episodes WHERE series_id=$1) WHERE id=$1",sid)
+                ok,info=await vip_publish_series(sid)
+                if ok:
+                    vip_manual_import_state.pop(message.from_user.id,None)
+                    await message.answer("🎉 "+info,reply_markup=vip_admin_panel_keyboard())
+                else:
+                    await message.answer(info+"\nБарои ислоҳ /vip_done навис.")
+        else:
+            await message.answer(f"✅ Қисми {episode_no} сабт шуд. Барои қисми дигар видео фирист ё /vip_done навис.")
     except Exception:
         log.exception("Manual VIP episode archive failed")
         await message.answer("❌ Қисм сабт нашуд. Иҷозати VIP-ботро дар бойгонии VIP санҷ.")
