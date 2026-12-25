@@ -1491,14 +1491,14 @@ async def vip_choose_payment_method(call:CallbackQuery):
     if not req: await call.answer("Фармоиш ёфт нашуд.",show_alert=True); return
     amount=20.0
     if method=="dc":
-        card=os.getenv("VIP_RECEIVING_CARD_NUMBER","").strip()
-        base=os.getenv("VIP_DC_PAY_BASE_URL","https://pay.dc.tj/").strip()
-        f1=os.getenv("VIP_DC_PAY_F1","133").strip()
+        card=os.getenv("RECEIVING_CARD_NUMBER",os.getenv("VIP_RECEIVING_CARD_NUMBER","")).strip()
+        base=os.getenv("DC_PAY_BASE_URL",os.getenv("VIP_DC_PAY_BASE_URL","https://pay.dc.tj/")).strip()
+        f1=os.getenv("DC_PAY_F1",os.getenv("VIP_DC_PAY_F1","133")).strip()
         pay_url=(f"{base}?a={card}&s={amount:.2f}&c=vip_{rid}&f1={f1}") if card else ""
         bank="Душанбе Сити"
     else:
-        account=os.getenv("VIP_ALIF_RECEIVING_ACCOUNT","").strip()
-        provider=os.getenv("VIP_ALIF_PROVIDER_ID","124").strip()
+        account=os.getenv("ALIF_DC_RECEIVING_ACCOUNT",os.getenv("VIP_ALIF_RECEIVING_ACCOUNT","")).strip()
+        provider=os.getenv("ALIF_DC_PROVIDER_ID",os.getenv("VIP_ALIF_PROVIDER_ID","124")).strip()
         pay_url=(f"https://alifmobi.page.link/providers?id={provider}&amount={amount:.2f}&account={account}") if account else ""
         bank="Алиф Мобайл"
     await pool.execute("UPDATE vip_payment_requests SET payment_method=$2 WHERE id=$1",rid,method)
@@ -1506,7 +1506,7 @@ async def vip_choose_payment_method(call:CallbackQuery):
         kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 Кушодани пардохт",url=pay_url)]])
         msg=f"💳 Усул: <b>{bank}</b>\n💰 Маблағи дақиқ: <b>20.00 сомонӣ</b>\n\nПас аз пардохт расидро (скриншот) ба ҳамин бот фирист. Расидро администратор месанҷад."
     else:
-        missing="VIP_RECEIVING_CARD_NUMBER" if method=="dc" else "VIP_ALIF_RECEIVING_ACCOUNT"
+        missing="RECEIVING_CARD_NUMBER" if method=="dc" else "ALIF_DC_RECEIVING_ACCOUNT"
         kb=None; msg=f"⚠️ Пайванди {bank} танзим нашудааст. Secret-и {missing}-ро илова кун."
     await call.message.answer(msg,parse_mode="HTML",reply_markup=kb); await call.answer()
 
