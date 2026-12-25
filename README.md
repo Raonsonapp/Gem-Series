@@ -65,11 +65,20 @@ Optional secrets for the second bot:
 The VIP bot uses the same SQLite database, archive channel and public destination channel as the free bot. Make the VIP bot an administrator with permission to post in the archive channel and destination channel. The MTProto account must already have legitimate access to each of the seven configured VIP source channels and permission to forward/archive the material. The VIP bot itself does not join source channels.
 
 ### VIP payments and moderation
-The VIP price is 20 TJS for 30 days. Payment is manual: users contact `@ehson_o9` for payment instructions and submit a receipt to the VIP bot. Only Telegram user ID `6822119590` can approve or reject receipts. No card details, PINs or CVVs are collected by the bot.
+The VIP price is 20 TJS for 30 days. Payment is manual: the VIP bot creates a separate payment request and offers the existing verified Dushanbe City and Alif Mobi deep-link patterns used by the Diamond-bot project. The amount is fixed at 20.00 TJS and the request reference is unique. The user sends a receipt to the VIP bot; only Telegram user ID `6822119590` can approve or reject it. No payment gateway callback or automatic approval is claimed.
+
+Payment configuration (set on this Space; use the same receiving account values that the account owner has authorized for this bot):
+- `RECEIVING_CARD_NUMBER` — receiving card used in the DC payment link.
+- `DC_PAY_BASE_URL` — optional, default `https://pay.dc.tj/`.
+- `DC_PAY_F1` — optional, default `133`.
+- `ALIF_DC_RECEIVING_ACCOUNT` — receiving account/phone used in the Alif Mobi deep link.
+- `ALIF_DC_PROVIDER_ID` — optional, default `124`.
+
+The DC and Alif URLs are deep links to the bank payment apps/pages; they are not payment confirmations. The admin must inspect the receipt and confirm the actual incoming transfer before approving a subscription.
 
 ### VIP source ingestion and publishing
-The MTProto listener monitors the seven configured VIP channels for direct video posts whose captions contain a recognizable series title and episode number. Videos are archived in the configured database channel and episode metadata is stored in `vip_series` and `vip_episodes`. The importer does not scrape gated source bots or bypass membership checks; posts that only contain a bot deep-link, or captions that cannot be parsed, are skipped and must be handled manually.
+The MTProto listener resolves all seven configured VIP source channels and listens for new posts. It also performs a bounded backfill of recent source history after startup. Direct video posts are archived immediately when their captions contain a recognizable series title and episode number. If a source post includes a Telegram bot deep link with a `start` payload, the importer can attempt the source bot's public start flow using the already-authorized MTProto account and the post's own watch/download buttons. It does not join sponsor channels, bypass subscription gates, or retrieve content that the account is not authorized to access. Unsupported bot flows and gated posts are logged and skipped.
 
-Use `/vip_series` in the VIP bot as admin to list collecting series. After verifying that the complete series is present and episodes are sequential from 1, use `/vip_complete ID` to publish its VIP episode links into the existing destination channel. The command intentionally requires manual completion approval because an absent later episode cannot be inferred safely from an incomplete feed.
+For admin-managed series, send `/series` to the VIP bot, then forward the source banner/post with its title and episode range (for example, `Номи сериал — қисмҳои 1–20`). The bot searches all seven VIP sources, imports the matching episodes, and reports missing numbers. Use `/vip_series`, `/vip_sources`, and `/vip_missing ID` to review the import. After checking the complete episode range, use `/vip_complete ID` to publish one poster/card into the existing destination channel. The card links to the VIP bot, where active subscribers can open the episode list and select any episode.
 
 The VIP bot must be an administrator in the archive and destination channels. The existing free bot and its webhook remain separate. Check `/health` and Space logs after deployment; a GitHub commit does not itself confirm that the Space build or Telegram webhook succeeded.
