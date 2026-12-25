@@ -1734,13 +1734,13 @@ async def vip_start(message:Message):
     if payload.startswith("ep_"):
         try: eid=int(payload[3:])
         except ValueError: eid=0
-        if not await vip_is_active(message.from_user.id):
-            await message.answer("🔒 Барои тамошо обунаи VIP лозим аст.",reply_markup=vip_keyboard()); return
         row=await pool.fetchrow("""SELECT e.archive_message_id,e.episode_number,s.title
           FROM vip_episodes e JOIN vip_series s ON s.id=e.series_id
           WHERE e.id=$1 AND e.status='published' AND s.status='published'""",eid)
         if not row or not row["archive_message_id"]:
             await message.answer("Қисм ҳоло дастрас нест."); return
+        if int(row["episode_number"])>3 and not await vip_is_active(message.from_user.id):
+            await message.answer("🔒 Қисмҳои 4 ба боло пулакӣ мебошанд. Барои идомаи тамошо VIP-ро фаъол кун.",reply_markup=vip_keyboard()); return
         caption=(f"🍿 <b>{html.escape(row['title'])}</b>\n"
                  f"🎞 ҚИСМИ: <b>{int(row['episode_number'])}</b>\n"
                  "🎙 ДУБЛЯЖ: ФОРСӢ\n"
@@ -1751,8 +1751,6 @@ async def vip_start(message:Message):
     if payload.startswith("series_"):
         try: sid=int(payload[7:])
         except ValueError: sid=0
-        if not await vip_is_active(message.from_user.id):
-            await message.answer("🔒 Барои дидани қисмҳо VIP лозим аст.",reply_markup=vip_keyboard()); return
         await vip_show_episodes(message.chat.id,sid); return
     active=await vip_is_active(message.from_user.id)
     welcome=("👋 Асалому алайкум!\n\n🎬 Хуш омадед ба GEM SERIES!\n\nБарои гирифтани филм ё қисми сериал, аз канали GEM SERIES тугмаи «ТАМОШО КАРДАН»-ро пахш кунед.\n\n▶️ Видео мустақиман дар ҳамин бот ба шумо фиристода мешавад.")
@@ -1769,8 +1767,10 @@ async def vip_show_episodes(chat_id,sid):
         rows=await cur.fetchall()
     buttons=[]
     for row in rows:
-        buttons.append([InlineKeyboardButton(text=f"▶️ Қисми {row['episode_number']}",callback_data=f"vip_ep:{row['id']}")])
-    await vip_bot.send_message(chat_id,"🎬 <b>"+html.escape(series["title"])+"</b>\n📺 "+str(len(rows))+" қисм\n\nҚисмро интихоб кун:",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+        number=int(row["episode_number"])
+        label=f"▶️ Қисми {number}" if number<=3 else f"🔒 Қисми {number} · VIP"
+        buttons.append([InlineKeyboardButton(text=label,callback_data=f"vip_ep:{row['id']}")])
+    await vip_bot.send_message(chat_id,"🎬 <b>"+html.escape(series["title"])+"</b>\n📺 "+str(len(rows))+" қисм\n\n🆓 Қисмҳои 1–3 ройгонанд.\n💎 Қисмҳои 4 ба боло танҳо бо VIP.\n\nҚисми дилхоҳро интихоб кун:",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
 @vip_dp.callback_query(lambda c:c.data=="vip_open_catalog")
 async def vip_open_catalog_callback(call:CallbackQuery):
@@ -1779,22 +1779,22 @@ async def vip_open_catalog_callback(call:CallbackQuery):
 
 @vip_dp.callback_query(lambda c:c.data and c.data.startswith("vip_catalog:"))
 async def vip_catalog_callback(call:CallbackQuery):
-    if not await vip_is_active(call.from_user.id):
-        await call.answer("VIP фаъол нест.",show_alert=True); return
     sid=int(call.data.split(":",1)[1])
     await vip_show_episodes(call.message.chat.id,sid)
     await call.answer()
 
 @vip_dp.callback_query(lambda c:c.data and c.data.startswith("vip_ep:"))
 async def vip_episode_callback(call:CallbackQuery):
-    if not await vip_is_active(call.from_user.id):
-        await call.answer("VIP фаъол нест.",show_alert=True); return
     eid=int(call.data.split(":",1)[1])
     row=await pool.fetchrow("""SELECT e.archive_message_id,e.episode_number,s.title
       FROM vip_episodes e JOIN vip_series s ON s.id=e.series_id
       WHERE e.id=$1 AND e.status='published' AND s.status='published'""",eid)
     if not row or not row["archive_message_id"]:
         await call.answer("Қисм дастрас нест.",show_alert=True); return
+    if int(row["episode_number"])>3 and not await vip_is_active(call.from_user.id):
+        await call.answer("Қисмҳои 4 ба боло пулакӣ мебошанд. VIP-ро фаъол кун.",show_alert=True)
+        await call.message.answer("💎 Барои тамошои қисмҳои 4 ба боло VIP лозим аст.",reply_markup=vip_keyboard())
+        return
     caption=(f"🍿 <b>{html.escape(row['title'])}</b>\n"
              f"🎞 ҚИСМИ: <b>{int(row['episode_number'])}</b>\n"
              "🎙 ДУБЛЯЖ: ФОРСӢ\n"
