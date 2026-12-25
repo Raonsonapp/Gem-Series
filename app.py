@@ -1628,6 +1628,7 @@ async def vip_import_command(message:Message):
             await message.answer("Формат: /vip_import Номи сериал — қисмҳои 1–20")
             return
         vip_import_context[message.from_user.id]=args
+        vip_series_import_waiting.add(message.from_user.id)
         await message.answer("Акнун постер, файли видео ё паёми манбаъро Forward кун. Агар паёми баъдӣ caption надошта бошад, номи сериал ва диапазон аз фармон истифода мешавад.")
     else:
         vip_series_import_waiting.add(message.from_user.id)
