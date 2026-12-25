@@ -1272,6 +1272,7 @@ async def start_handler(message:Message):
 # GEM SERIES VIP EXTENSION
 vip_receipt_waiting=set()
 vip_series_import_waiting=set()
+vip_import_context={}
 
 def vip_active(row):
     if not row or row.get("status")!="active": return False
@@ -1613,10 +1614,33 @@ async def vip_database_id(message:Message):
         await message.answer("Пости оддии канали базаи VIP-ро ба ин ҷо Forward кун. Агар Forward манъ бошад, ID-и каналро аз Telegram гир.")
         return
     await message.answer("ID-и базаи VIP: "+str(chat_id)+"\nИн рақамро дар Hugging Face Secrets ҳамчун VIP_DATABASE_CHANNEL_ID гузор. VIP-бот ва ҳисоби MTProto бояд узви канал бошанд.")
+@vip_dp.message(Command("vip_import"))
+async def vip_import_command(message:Message):
+    if not message.from_user or message.from_user.id!=VIP_ADMIN_ID:
+        return
+    if not user_client or not user_client.is_connected():
+        await message.answer("❌ Пайвасти MTProto фаъол нест. Аввал ҳисоби манбаъро пайваст кун.")
+        return
+    args=(message.text or "").partition(" ")[2].strip()
+    if args:
+        title,nums=vip_parse_series_request(args)
+        if not title or not nums:
+            await message.answer("Формат: /vip_import Номи сериал — қисмҳои 1–20")
+            return
+        vip_import_context[message.from_user.id]=args
+        await message.answer("Акнун постер, файли видео ё паёми манбаъро Forward кун. Агар паёми баъдӣ caption надошта бошад, номи сериал ва диапазон аз фармон истифода мешавад.")
+    else:
+        vip_series_import_waiting.add(message.from_user.id)
+        vip_import_context.pop(message.from_user.id,None)
+        await message.answer("🎬 Номи сериал ва диапазони қисмҳоро бо постер, файл ё паёми Forward фирист. Мисол: «Эшреф Тек — қисмҳои 1–20». Барои link низ номи сериал ва диапазонро дар caption навис.")
+
 @vip_dp.message(lambda m: bool(m.from_user and m.from_user.id in vip_series_import_waiting))
 async def vip_series_import_request(message:Message):
     if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
-    raw=message.caption or message.text or ""
+    raw=message.caption or message.text or vip_import_context.get(message.from_user.id,"")
+    if not raw:
+        await message.answer("⚠️ Номи сериал ва диапазони қисмҳоро навис. Мисол: Эшреф Тек — қисмҳои 1–20.")
+        return
     origin=getattr(message,"forward_origin",None)
     origin_mid=getattr(origin,"message_id",None)
     origin_chat=getattr(origin,"chat",None)
@@ -1631,8 +1655,9 @@ async def vip_series_import_request(message:Message):
         await message.answer("⚠️ Ном ё рақами қисмҳо ёфт нашуд. Мисол: Номи сериал — қисмҳои 1–20.")
         return
     vip_series_import_waiting.discard(message.from_user.id)
+    vip_import_context.pop(message.from_user.id,None)
     await message.answer("🔎 Ҷустуҷӯи <b>"+html.escape(title)+"</b> дар 7 манбаи VIP. Қисмҳо: "+", ".join(map(str,sorted(nums))),parse_mode="HTML")
-    sid,found,missing,scanned=await vip_import_series(title,nums,message if message.photo else None)
+    sid,found,missing,scanned=await vip_import_series(title,nums,message if (message.photo or message.document) else None)
     text_out=f"📚 Сериал: {title}\nID: {sid}\nЁфт шуд: {len(found)}/{len(nums)}\nҚисмҳо: {', '.join(map(str,found)) or '—'}\nГумшуда: {', '.join(map(str,missing)) or '—'}\nПостҳои санҷидашуда: {scanned}\n\nБарои рӯйхат: /vip_series\nБарои нашр баъди санҷиши пуррагӣ: /vip_complete "+str(sid)
     await message.answer(text_out)
 
