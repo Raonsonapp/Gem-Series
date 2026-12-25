@@ -523,7 +523,7 @@ def catalog_title(caption):
             continue
         if any(x in low for x in ("дубляж","сифат","quality","t.me/","https://","тамошо кардан")):
             continue
-        line=re.sub(r"^\\s*[\\U0001F000-\\U0001FAFF\\u2600-\\u27BF\\uFE0F\\u200D]+\\s*","",line).strip()
+        line=re.sub(r"^\s*[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]+\s*","",line).strip()
         if line:
             return line[:100]
     return "Сериали бе ном"
@@ -1345,9 +1345,9 @@ def vip_parse_series_request(text_value):
     nums=extract_episode_numbers(raw)
     title=None
     for line in raw.splitlines():
-        line=re.sub(r"^\\s*[\\U0001F000-\\U0001FAFF\\u2600-\\u27BF\\uFE0F\\u200D]+\\s*","",line).strip()
-        line=re.sub(r"(?:قسمت(?:ها|های)?|اپیزود(?:ها)?|فصل|قسم|ق(?:ی|ы)سم(?:ی|ها|хо)?|серия(?:ҳо)?)\\s*(?:№|#)?\\s*\\d+(?:\\s*(?:-|–|—|تا|то)\\s*\\d+)?"," ",line,flags=re.I)
-        line=re.sub(r"\\s+"," ",line).strip(" -–—:|،,؛;")
+        line=re.sub(r"^\s*[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]+\s*","",line).strip()
+        line=re.sub(r"(?:قسمت(?:ها|های)?|اپیزود(?:ها)?|فصل|قسم|ق(?:ی|ы)سم(?:ی|ها|хо)?|серия(?:ҳо)?)\s*(?:№|#)?\s*\d+(?:\s*(?:-|–|—|تا|то)\s*\d+)?"," ",line,flags=re.I)
+        line=re.sub(r"\s+"," ",line).strip(" -–—:|،,؛;")
         low=line.lower()
         if not line or line.startswith("#") or "t.me/" in low or "https://" in low: continue
         if any(x in low for x in ("دوبله","زیرنویس","کیفیت","کارگردان","استودیو","دانلود","تماشا","تولید","دوبляж","дубляж","истеҳсол","сифат","quality")): continue
