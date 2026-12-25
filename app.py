@@ -1357,6 +1357,11 @@ def vip_parse_series_request(text_value):
         title=extract_series_title(type("Msg",(),{"message":raw})())
     return title,nums
 
+def vip_parse_episode(text_value):
+    title,nums=vip_parse_series_request(text_value)
+    if not title or len(nums)!=1: return None
+    return title,next(iter(nums))
+
 async def vip_store_episode(series_id,source_entity,source_msg,media_msg,media_entity,episode_no):
     src_id=int(utils.get_peer_id(source_entity))
     exists=await pool.fetchrow("SELECT id FROM vip_episodes WHERE source_chat_id=$1 AND source_message_id=$2",src_id,int(source_msg.id))
