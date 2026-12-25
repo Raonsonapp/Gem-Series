@@ -2400,6 +2400,7 @@ async def lifespan(app:FastAPI):
         ])
         await vip_bot.set_my_commands([
             BotCommand(command="panel",description="🛠 Панели идоракунии админ"),
+            BotCommand(command="series",description="🎬 Илова ё идомаи сериал: /series 7"),
             BotCommand(command="vip_done",description="✅ Анҷом ва нашри сериал"),
             BotCommand(command="vip_cancel",description="❌ Бекор кардани боркунӣ"),
         ],scope=BotCommandScopeChat(chat_id=VIP_ADMIN_ID))
