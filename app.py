@@ -751,7 +751,8 @@ def is_free_source_post(msg):
 
 def extract_series_title(msg):
     """Extract the series name from the source post for TMDB poster lookup."""
-    raw=tg_text(getattr(msg,"message","")).strip()
+    raw=vip_message_text(msg).strip()
+    raw=raw.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩","01234567890123456789"))
     for line in raw.splitlines():
         line=re.sub(r"^\s*[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]+\s*","",line).strip()
         low=line.lower()
@@ -1336,12 +1337,25 @@ async def vip_fetch_from_source_bot(post):
 def vip_message_text(msg):
     f=getattr(msg,"file",None)
     name=getattr(f,"name",None) or ""
-    return "\\n".join(x for x in [tg_text(getattr(msg,"message","")),str(name)] if x)
+    return "\n".join(x for x in [tg_text(getattr(msg,"message","")),str(name)] if x)
 
 def vip_parse_series_request(text_value):
     raw=tg_text(text_value or "").strip()
-    title,nums=parse_series_request(raw)
-    return title or extract_series_title(type("Msg",(),{"message":raw})()), nums or set()
+    raw=raw.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩","01234567890123456789"))
+    nums=extract_episode_numbers(raw)
+    title=None
+    for line in raw.splitlines():
+        line=re.sub(r"^\\s*[\\U0001F000-\\U0001FAFF\\u2600-\\u27BF\\uFE0F\\u200D]+\\s*","",line).strip()
+        line=re.sub(r"(?:قسمت(?:ها|های)?|اپیزود(?:ها)?|فصل|قسم|ق(?:ی|ы)سم(?:ی|ها|хо)?|серия(?:ҳо)?)\\s*(?:№|#)?\\s*\\d+(?:\\s*(?:-|–|—|تا|то)\\s*\\d+)?"," ",line,flags=re.I)
+        line=re.sub(r"\\s+"," ",line).strip(" -–—:|،,؛;")
+        low=line.lower()
+        if not line or line.startswith("#") or "t.me/" in low or "https://" in low: continue
+        if any(x in low for x in ("دوبله","زیرنویس","کیفیت","کارگردان","استودیو","دانلود","تماشا","تولید","دوبляж","дубляж","истеҳсол","сифат","quality")): continue
+        title=line[:120]
+        break
+    if not title:
+        title=extract_series_title(type("Msg",(),{"message":raw})())
+    return title,nums
 
 async def vip_store_episode(series_id,source_entity,source_msg,media_msg,media_entity,episode_no):
     src_id=int(utils.get_peer_id(source_entity))
@@ -1461,7 +1475,11 @@ async def vip_start(message:Message):
         if not await vip_is_active(message.from_user.id):
             await message.answer("🔒 Барои дидани қисмҳо VIP лозим аст.",reply_markup=vip_keyboard()); return
         await vip_show_episodes(message.chat.id,sid); return
-    await message.answer("💎 <b>GEM SERIES VIP</b>\n\n20 сомонӣ / 30 рӯз.\nБарои тамошои сериалҳо обунаи фаъол лозим аст.",parse_mode="HTML",reply_markup=vip_keyboard())
+    active=await vip_is_active(message.from_user.id)
+    if active:
+        await message.answer("💎 <b>GEM SERIES VIP</b>\n\n✅ Обунаи ту фаъол аст. Барои дидани сериалҳо /series-ро пахш кун.",parse_mode="HTML",reply_markup=vip_keyboard())
+    else:
+        await message.answer("💎 <b>GEM SERIES VIP</b>\n\n20 сомонӣ / 30 рӯз.\nБарои фаъол кардан тугмаи харидро пахш кун.",parse_mode="HTML",reply_markup=vip_keyboard())
 
 async def vip_show_episodes(chat_id,sid):
     series=await pool.fetchrow("SELECT * FROM vip_series WHERE id=$1 AND status='published'",sid)
