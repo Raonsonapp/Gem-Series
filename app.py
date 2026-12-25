@@ -2132,15 +2132,15 @@ async def vip_missing(message:Message):
 
 async def vip_publish_series(sid):
     series=await pool.fetchrow("SELECT * FROM vip_series WHERE id=$1",sid)
-    if not series or series.get("status") not in ("collecting","complete"):
-        return False,"❌ Ин сериал дар рӯйхати фаъоли VIP нест ё аллакай нашр шудааст."
+    if not series or series.get("status") not in ("collecting","complete","published"):
+        return False,"❌ Сериал ёфт нашуд."
     async with pool.lock:
-        cur=await pool.connection.execute("SELECT id,episode_number FROM vip_episodes WHERE series_id=? AND status='stored' ORDER BY episode_number",(sid,))
+        cur=await pool.connection.execute("SELECT id,episode_number FROM vip_episodes WHERE series_id=? AND status IN ('stored','published') ORDER BY episode_number",(sid,))
         eps=await cur.fetchall()
     nums=[int(e["episode_number"]) for e in eps]
-    expected=int(series.get("expected_count") or (max(nums) if nums else 0))
+    expected=max(nums) if nums else 0
     if not nums or nums!=list(range(1,expected+1)):
-        return False,"❌ Сериал пурра нест. /vip_missing ID-ро санҷ."
+        return False,"❌ Қисмҳо пайдарпай нестанд. Қисмҳои гумшударо аввал илова кун."
     poster_id=series.get("poster_archive_id")
     if not poster_id:
         return False,"❌ Постери сериал сабт нашудааст; барои нашри як постер он ҳатмист."
@@ -2158,7 +2158,7 @@ async def vip_publish_series(sid):
     try:
         sent=await vip_bot.copy_message(DESTINATION_CHANNEL,VIP_DATABASE_CHANNEL,int(poster_id),caption=caption,reply_markup=kb)
         await pool.execute("UPDATE vip_series SET status='published' WHERE id=$1",sid)
-        await pool.execute("UPDATE vip_episodes SET status='published' WHERE series_id=$1 AND status='stored'",sid)
+        await pool.execute("UPDATE vip_episodes SET status='published' WHERE series_id=$1 AND status IN ('stored','published')",sid)
         return True,f"✅ Сериал дар канал бо як постер нашр шуд.\nҚисмҳо: {len(eps)}\nПости канал: {sent.message_id}"
     except Exception:
         log.exception("VIP series poster publish failed")
