@@ -1747,6 +1747,48 @@ async def vip_done_command(message:Message):
 async def vip_manual_media_handler(message:Message):
     state=vip_manual_import_state.get(message.from_user.id)
     if not state: return
+    if state.get("phase")=="series_batch":
+        if message.photo:
+            title=(message.caption or "").strip()
+            if not title:
+                await message.answer("Номи сериали навро дар caption-и постер навис."); return
+            norm=normalize_series_name(title)
+            existing=await pool.fetchrow("SELECT id,status FROM vip_series WHERE normalized_title=$1 AND status IN ('collecting','complete','published') ORDER BY id DESC LIMIT 1",norm)
+            if existing:
+                await message.answer("Ин сериал аллакай ҳаст. Барои иловаи қисмҳои нав постер нафирист; номи сериал ва рақами қисми навро дар caption-и видео навис.")
+                return
+            await pool.execute("INSERT INTO vip_series(title,normalized_title,status) VALUES($1,$2,'collecting')",title,norm)
+            row=await pool.fetchrow("SELECT id FROM vip_series WHERE normalized_title=$1 AND status='collecting' ORDER BY id DESC LIMIT 1",norm)
+            sid=int(row["id"])
+            try:
+                copied=await vip_bot.copy_message(VIP_DATABASE_CHANNEL,message.chat.id,message.message_id)
+                await pool.execute("UPDATE vip_series SET poster_archive_id=$2 WHERE id=$1",sid,int(copied.message_id))
+                state.update({"series_id":sid,"title":title,"phase":"episodes","poster_archive_id":int(copied.message_id)})
+                await message.answer("✅ Постер нигоҳ дошта шуд. Акнун "+str(state["expected_batch"])+" видео фирист.")
+            except Exception:
+                log.exception("Series batch poster archive failed")
+                await pool.execute("UPDATE vip_series SET status='cancelled' WHERE id=$1",sid)
+                vip_manual_import_state.pop(message.from_user.id,None)
+                await message.answer("Постер сабт нашуд. Аз нав /series N навис.")
+            return
+        is_video_now=bool(message.video) or bool(message.document and (message.document.mime_type or "").startswith("video/"))
+        if not is_video_now:
+            await message.answer("Аввал постери сериали навро фирист ё видеои қисми навро."); return
+        if not state.get("series_id"):
+            parsed_title,parsed_nums=vip_parse_series_request(message.caption or "")
+            if not parsed_title or len(parsed_nums)!=1:
+                await message.answer("Барои идомаи сериал caption бояд номи сериал ва рақами қисмро дошта бошад. Масалан: Daha 17 — Қисми 8.")
+                return
+            norm=normalize_series_name(parsed_title)
+            series=await pool.fetchrow("SELECT id,title,poster_archive_id FROM vip_series WHERE normalized_title=$1 AND status='published' ORDER BY id DESC LIMIT 1",norm)
+            if not series:
+                await message.answer("Сериали нашршуда бо ин ном ёфт нашуд. Барои сериали нав аввал постерро бо номи он фирист.")
+                return
+            if not series.get("poster_archive_id"):
+                await message.answer("Постери аслии сериал ёфт нашуд; идома дода намешавад.")
+                return
+            state.update({"series_id":int(series["id"]),"title":series["title"],"phase":"episodes","poster_archive_id":int(series["poster_archive_id"])})
+            await pool.execute("UPDATE vip_series SET status='collecting' WHERE id=$1",int(series["id"]))
     if state.get("phase")=="new_poster":
         if not message.photo:
             await message.answer("🖼 Аввал постери сериалро ҳамчун акс фирист ва номи сериалро дар caption-и акс гузор.")
