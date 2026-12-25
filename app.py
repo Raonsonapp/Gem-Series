@@ -1024,6 +1024,7 @@ async def start_mtproto_listener():
         except Exception as exc: log.warning("VIP source unavailable %s: %s",username,type(exc).__name__)
     if vip_entities: user_client.add_event_handler(import_vip_source_message,events.NewMessage(chats=vip_entities))
     log.info("VIP source listener ready: %s/%s",len(vip_entities),len(VIP_SOURCE_CHANNELS))
+    if vip_entities: asyncio.create_task(vip_backfill_sources(),name="gem-vip-source-backfill")
     log.info("MTProto listener connected for source @%s",str(SOURCE_CHANNEL).lstrip("@"))
     asyncio.create_task(user_client.run_until_disconnected())
     if os.getenv("BACKFILL_FROM_2026_11_10","true").lower() in {"1","true","yes"}:
@@ -1292,7 +1293,7 @@ def vip_source_bot_payload(msg):
         candidates.extend([getattr(ent,"url","") or "",getattr(ent,"text","") or ""])
     for value in candidates:
         match=re.search(r"(?:https?://)?t\.me/([A-Za-z][A-Za-z0-9_]{4,})\?start=([A-Za-z0-9_-]+)",value,re.I)
-        if match and not match.group(1).lower().endswith("bot") is False:
+        if match and match.group(1).lower().endswith("bot"):
             username=match.group(1)
             if username.lower() not in {"gemseriestvbot","vip_gem_series_bot"}:
                 return username,match.group(2)
@@ -1330,14 +1331,8 @@ async def vip_fetch_from_source_bot(post):
 
 def vip_parse_series_request(text_value):
     raw=tg_text(text_value or "").strip()
-    title=extract_series_title(type("Msg",(),{"message":raw})())
-    nums=extract_episode_numbers(raw)
-    if not nums:
-        # Support compact ranges such as "1-20 қисм" or "1–20 серия".
-        m=re.search(r"(\d{1,3})\s*[-–—]\s*(\d{1,3})\s*(?:қисм|кисм|серия)",raw,re.I)
-        if m:
-            nums=set(range(int(m.group(1)),int(m.group(2))+1))
-    return title,nums
+    title,nums=parse_series_request(raw)
+    return title or extract_series_title(type("Msg",(),{"message":raw})()), nums or set()
 
 async def vip_store_episode(series_id,source_entity,source_msg,media_msg,media_entity,episode_no):
     src_id=int(utils.get_peer_id(source_entity))
@@ -1404,6 +1399,40 @@ async def vip_import_series(title,requested,poster_message=None,reply_target=Non
     return sid,sorted(found),missing,scanned
 
 @vip_dp.message(CommandStart())
+async def import_vip_source_message(event):
+    try:
+        msg=event.message
+        if not msg or getattr(msg,"out",False): return
+        parsed=vip_parse_episode(getattr(msg,"message",""))
+        if not parsed: return
+        title,num=parsed
+        entity=await user_client.get_entity(event.chat_id)
+        media_msg,media_entity=msg,entity
+        if not is_actual_video(msg):
+            media_msg,media_entity=await vip_fetch_from_source_bot(msg)
+        if not media_msg or not media_entity:
+            log.info("VIP source post has no accessible direct media: %s/%s",event.chat_id,msg.id); return
+        norm=normalize_series_name(title)
+        series=await pool.fetchrow("SELECT * FROM vip_series WHERE normalized_title=$1 AND status='collecting' ORDER BY id DESC LIMIT 1",norm)
+        if not series:
+            await pool.execute("INSERT INTO vip_series(title,normalized_title) VALUES($1,$2)",title,norm)
+            series=await pool.fetchrow("SELECT * FROM vip_series WHERE normalized_title=$1 AND status='collecting' ORDER BY id DESC LIMIT 1",norm)
+        await vip_store_episode(int(series["id"]),entity,msg,media_msg,media_entity,num)
+        log.info("VIP episode captured: source=%s msg=%s series=%s ep=%s",event.chat_id,msg.id,series["id"],num)
+    except Exception: log.exception("VIP source ingest failed")
+
+async def vip_backfill_sources():
+    for username in VIP_SOURCE_CHANNELS:
+        try:
+            entity=await user_client.get_entity(username)
+            async for msg in user_client.iter_messages(entity,limit=2000):
+                if getattr(msg,"out",False): continue
+                if not (is_actual_video(msg) or vip_source_bot_payload(msg)): continue
+                if not vip_parse_episode(getattr(msg,"message","")): continue
+                await import_vip_source_message(type("VIPEvent",(),{"message":msg,"chat_id":utils.get_peer_id(entity)})())
+        except Exception: log.exception("VIP source backfill failed: %s",username)
+    log.info("VIP source backfill completed")
+
 async def vip_start(message:Message):
     parts=(message.text or "").split(maxsplit=1)
     payload=parts[1] if len(parts)>1 else ""
