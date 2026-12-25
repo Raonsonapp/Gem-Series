@@ -124,7 +124,7 @@ CREATE INDEX IF NOT EXISTS gem_posts_status_idx ON gem_posts(status);
 CREATE TABLE IF NOT EXISTS vip_series(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,normalized_title TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'collecting',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS vip_episodes(id INTEGER PRIMARY KEY AUTOINCREMENT,series_id INTEGER NOT NULL,source_chat_id INTEGER NOT NULL,source_message_id INTEGER NOT NULL,episode_number INTEGER NOT NULL,duration INTEGER DEFAULT 0,file_size INTEGER DEFAULT 0,fingerprint TEXT,archive_message_id INTEGER,source_date TEXT,status TEXT DEFAULT 'stored',UNIQUE(source_chat_id,source_message_id));
 CREATE INDEX IF NOT EXISTS vip_episode_order_idx ON vip_episodes(series_id,episode_number);
-CREATE TABLE IF NOT EXISTS vip_payment_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,receipt_file_id TEXT,receipt_type TEXT,status TEXT DEFAULT 'pending',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS vip_payment_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,receipt_file_id TEXT,receipt_type TEXT,payment_method TEXT,amount REAL NOT NULL DEFAULT 20.0,status TEXT DEFAULT 'pending',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS vip_subscriptions(user_id INTEGER PRIMARY KEY,starts_at TEXT NOT NULL,expires_at TEXT NOT NULL,status TEXT DEFAULT 'active',approved_by INTEGER);
 CREATE TABLE IF NOT EXISTS vip_sources(username TEXT PRIMARY KEY,chat_id INTEGER,enabled INTEGER DEFAULT 1);
 """
@@ -192,6 +192,13 @@ async def open_database():
     await connection.execute("PRAGMA synchronous=FULL")
     await connection.execute("PRAGMA busy_timeout=30000")
     await connection.executescript(SCHEMA)
+    # Safe in-place migration for databases created before VIP payment options.
+    cur=await connection.execute("PRAGMA table_info(vip_payment_requests)")
+    columns={row[1] for row in await cur.fetchall()}
+    if "payment_method" not in columns:
+        await connection.execute("ALTER TABLE vip_payment_requests ADD COLUMN payment_method TEXT")
+    if "amount" not in columns:
+        await connection.execute("ALTER TABLE vip_payment_requests ADD COLUMN amount REAL NOT NULL DEFAULT 20.0")
     await connection.commit()
     log.info("Persistent SQLite database opened: path=%s",DB_PATH)
     return SQLitePool(connection)
@@ -1286,10 +1293,44 @@ async def vip_start(message:Message):
 
 @vip_dp.callback_query(lambda c:c.data=="vip_buy")
 async def vip_buy(call:CallbackQuery):
-    await pool.execute("INSERT INTO vip_payment_requests(user_id,status) VALUES($1,'pending')",int(call.from_user.id))
-    vip_receipt_waiting.add(int(call.from_user.id))
-    await call.message.answer("Барои гирифтани маълумоти пардохти 20 сомонӣ ба @ehson_o9 муроҷиат кун. Пас аз пардохт расидро ҳамин ҷо фирист. VIP танҳо баъди тасдиқи админ фаъол мешавад.")
+    await pool.execute("INSERT INTO vip_payment_requests(user_id,amount,status) VALUES($1,20.0,'pending')",int(call.from_user.id))
+    req=await pool.fetchrow("SELECT id FROM vip_payment_requests WHERE user_id=$1 AND status='pending' ORDER BY id DESC LIMIT 1",int(call.from_user.id))
+    kb=InlineKeyboardMarkup(inline_keyboard=[
+      [InlineKeyboardButton(text="💙 Душанбе Сити / DC",callback_data="vippay_dc_"+str(req["id"]))],
+      [InlineKeyboardButton(text="🟢 Алиф Мобайл",callback_data="vippay_alif_"+str(req["id"]))]])
+    await call.message.answer("💎 <b>GEM SERIES VIP</b>\nМаблағ: <b>20 сомонӣ</b>\n\nУсули пардохтро интихоб кун. Баъди пардохт расидро ба ҳамин бот фирист. Расид ба администратор меравад ва танҳо баъди тасдиқи ӯ VIP фаъол мешавад.",parse_mode="HTML",reply_markup=kb)
     await call.answer()
+
+@vip_dp.callback_query(lambda c:c.data and c.data.startswith(("vippay_dc_","vippay_alif_")))
+async def vip_choose_payment_method(call:CallbackQuery):
+    parts=call.data.split("_")
+    method=parts[1]; rid=int(parts[2])
+    req=await pool.fetchrow("SELECT * FROM vip_payment_requests WHERE id=$1 AND user_id=$2 AND status='pending'",rid,int(call.from_user.id))
+    if not req:
+        await call.answer("Фармоиш ёфт нашуд. Аз нав кӯшиш кун.",show_alert=True); return
+    amount=20.0
+    if method=="dc":
+        card=os.getenv("VIP_RECEIVING_CARD_NUMBER","").strip()
+        base=os.getenv("VIP_DC_PAY_BASE_URL","https://pay.dc.tj/").strip()
+        f1=os.getenv("VIP_DC_PAY_F1","133").strip()
+        pay_url=(f"{base}?a={card}&s={amount:.2f}&c=vip_{rid}&f1={f1}") if card else ""
+        bank="Душанбе Сити"
+    else:
+        account=os.getenv("VIP_ALIF_RECEIVING_ACCOUNT","").strip()
+        provider=os.getenv("VIP_ALIF_PROVIDER_ID","124").strip()
+        pay_url=(f"https://alifmobi.page.link/providers?id={provider}&amount={amount:.2f}&account={account}") if account else ""
+        bank="Алиф Мобайл"
+    await pool.execute("UPDATE vip_payment_requests SET payment_method=$2 WHERE id=$1",rid,method)
+    if pay_url:
+        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 Кушодани пардохт",url=pay_url)]])
+        msg=f"💳 Усул: <b>{bank}</b>\n💰 Маблағи дақиқ: <b>20.00 сомонӣ</b>\n\nПас аз пардохт расидро (скриншот) ба ҳамин бот фирист. Расидро администратор месанҷад."
+    else:
+        kb=None
+        missing="VIP_RECEIVING_CARD_NUMBER" if method=="dc" else "VIP_ALIF_RECEIVING_ACCOUNT"
+        msg=f"⚠️ Пайванди {bank} ҳоло танзим нашудааст. Администратор бояд Secret-и <code>{missing}</code>-ро дар Hugging Face илова кунад."
+    await call.message.answer(msg,parse_mode="HTML",reply_markup=kb)
+    await call.answer()
+
 
 @vip_dp.callback_query(lambda c:c.data=="vip_status")
 async def vip_status(call:CallbackQuery):
@@ -1308,7 +1349,7 @@ async def vip_receipt(message:Message):
     kb=InlineKeyboardMarkup(inline_keyboard=[[
       InlineKeyboardButton(text="✅ Тасдиқ",callback_data="vipok_"+str(req["id"])),
       InlineKeyboardButton(text="❌ Рад",callback_data="vipno_"+str(req["id"]))]])
-    caption="VIP receipt\nUser: "+str(uid)+"\nRequest: "+str(req["id"])
+    caption="💎 GEM SERIES VIP receipt\nUser ID: "+str(uid)+"\nRequest: "+str(req["id"])+"\nAmount: 20 TJS"
     if photo: await vip_bot.send_photo(VIP_ADMIN_ID,fid,caption=caption,reply_markup=kb)
     else: await vip_bot.send_document(VIP_ADMIN_ID,fid,caption=caption,reply_markup=kb)
     vip_receipt_waiting.discard(uid)
