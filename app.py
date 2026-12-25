@@ -1778,17 +1778,27 @@ async def vip_manual_media_handler(message:Message):
         if not is_video_now:
             await message.answer("Аввал постери сериали навро фирист ё видеои қисми навро."); return
         if not state.get("series_id"):
-            parsed_title,parsed_nums=vip_parse_series_request(message.caption or "")
-            if not parsed_title or len(parsed_nums)!=1:
-                await message.answer("Барои идомаи сериал caption бояд номи сериал ва рақами қисмро дошта бошад. Масалан: Daha 17 — Қисми 8.")
+            # Detect the episode number and match the forwarded caption to a saved VIP series.
+            source_caption=message.caption or ""
+            _,parsed_nums=vip_parse_series_request(source_caption)
+            episode_no_from_caption=int(next(iter(parsed_nums))) if len(parsed_nums)==1 else None
+            normalized_caption=normalize_series_name(source_caption)
+            async with pool.lock:
+                cur=await pool.connection.execute("SELECT id,title,normalized_title,poster_archive_id FROM vip_series WHERE status='published' ORDER BY id DESC")
+                known_series=await cur.fetchall()
+            matches=[]
+            for candidate in known_series:
+                canonical=(candidate["normalized_title"] or normalize_series_name(candidate["title"])).strip()
+                if canonical and (canonical in normalized_caption or normalized_caption in canonical):
+                    matches.append(candidate)
+            if not matches and len(known_series)==1:
+                matches=[known_series[0]]
+            if len(matches)!=1 or episode_no_from_caption is None:
+                await message.answer("⚠️ Аз caption-и аслии видео сериал ё рақами қисмро боэътимод муайян карда натавонистам. Видеоро мустақим аз канали манбаъ forward кун.")
                 return
-            norm=normalize_series_name(parsed_title)
-            series=await pool.fetchrow("SELECT id,title,poster_archive_id FROM vip_series WHERE normalized_title=$1 AND status='published' ORDER BY id DESC LIMIT 1",norm)
-            if not series:
-                await message.answer("Сериали нашршуда бо ин ном ёфт нашуд. Барои сериали нав аввал постерро бо номи он фирист.")
-                return
-            if not series.get("poster_archive_id"):
-                await message.answer("Постери аслии сериал ёфт нашуд; идома дода намешавад.")
+            series=matches[0]
+            if not series["poster_archive_id"]:
+                await message.answer("⚠️ Постери сабтшудаи ин сериал ёфт нашуд.")
                 return
             state.update({"series_id":int(series["id"]),"title":series["title"],"phase":"episodes","poster_archive_id":int(series["poster_archive_id"])})
             await pool.execute("UPDATE vip_series SET status='collecting' WHERE id=$1",int(series["id"]))
