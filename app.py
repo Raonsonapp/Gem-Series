@@ -1464,6 +1464,14 @@ async def vip_show_episodes(chat_id,sid):
         buttons.append([InlineKeyboardButton(text=f"▶️ Қисми {row['episode_number']}",callback_data=f"vip_ep:{row['id']}")])
     await vip_bot.send_message(chat_id,"🎬 <b>"+html.escape(series["title"])+"</b>\n📺 "+str(len(rows))+" қисм\n\nҚисмро интихоб кун:",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
+@vip_dp.callback_query(lambda c:c.data and c.data.startswith("vip_catalog:"))
+async def vip_catalog_callback(call:CallbackQuery):
+    if not await vip_is_active(call.from_user.id):
+        await call.answer("VIP фаъол нест.",show_alert=True); return
+    sid=int(call.data.split(":",1)[1])
+    await vip_show_episodes(call.message.chat.id,sid)
+    await call.answer()
+
 @vip_dp.callback_query(lambda c:c.data and c.data.startswith("vip_ep:"))
 async def vip_episode_callback(call:CallbackQuery):
     if not await vip_is_active(call.from_user.id):
@@ -1519,6 +1527,9 @@ async def vip_status(call:CallbackQuery):
 @vip_dp.message(lambda m: bool(m.from_user and (m.photo or m.document)))
 async def vip_receipt(message:Message):
     uid=int(message.from_user.id)
+    if uid==VIP_ADMIN_ID and uid in vip_series_import_waiting:
+        await vip_series_import_request(message)
+        return
     req=await pool.fetchrow("SELECT id,payment_method,amount FROM vip_payment_requests WHERE user_id=$1 AND status='pending' ORDER BY id DESC LIMIT 1",uid)
     if not req: return
     photo=bool(message.photo); fid=message.photo[-1].file_id if photo else message.document.file_id
@@ -1560,11 +1571,22 @@ async def vip_review(call:CallbackQuery):
 
 @vip_dp.message(Command("series"))
 async def vip_series_command(message:Message):
-    if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
-    if not user_client or not user_client.is_connected():
-        await message.answer("❌ Пайвасти MTProto фаъол нест."); return
-    vip_series_import_waiting.add(message.from_user.id)
-    await message.answer("🎬 Постер ё пости аслии сериалро аз яке аз 7 манбаи VIP ба ин ҷо Forward кун. Дар матн ном ва диапазони қисмҳо бошад, мисол: Номи сериал — қисмҳои 1–20.")
+    if not message.from_user: return
+    if message.from_user.id==VIP_ADMIN_ID:
+        if not user_client or not user_client.is_connected():
+            await message.answer("❌ Пайвасти MTProto фаъол нест."); return
+        vip_series_import_waiting.add(message.from_user.id)
+        await message.answer("🎬 Постер ё пости аслии сериалро аз яке аз 7 манбаи VIP ба ин ҷо Forward кун. Дар матн ном ва диапазони қисмҳо бошад, мисол: Номи сериал — қисмҳои 1–20.")
+        return
+    if not await vip_is_active(message.from_user.id):
+        await message.answer("🔒 Барои дидани каталоги VIP аввал обунаро фаъол кун.",reply_markup=vip_keyboard()); return
+    async with pool.lock:
+        cur=await pool.connection.execute("SELECT id,title,(SELECT COUNT(*) FROM vip_episodes e WHERE e.series_id=s.id AND e.status='published') AS episode_count FROM vip_series s WHERE s.status='published' ORDER BY s.created_at DESC LIMIT 50")
+        rows=await cur.fetchall()
+    if not rows:
+        await message.answer("Ҳоло сериалҳои VIP дастрас нестанд."); return
+    buttons=[[InlineKeyboardButton(text=f"🎬 {r['title'][:35]} ({r['episode_count']})",callback_data=f"vip_catalog:{r['id']}")] for r in rows]
+    await message.answer("💎 <b>КАТАЛОГИ GEM SERIES VIP</b>\nСериалро интихоб кун:",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
 @vip_dp.message(lambda m: bool(m.from_user and m.from_user.id in vip_series_import_waiting))
 async def vip_series_import_request(message:Message):
