@@ -2296,15 +2296,9 @@ async def lifespan(app:FastAPI):
             BotCommand(command="buy",description="Харидани VIP"),
         ])
         await vip_bot.set_my_commands([
-            BotCommand(command="vip_movies",description="Рӯйхат ва интихоби сериал барои нашр"),
-            BotCommand(command="vip_addseries",description="Илова кардани сериал ба рӯйхати VIP"),
-            BotCommand(command="vip_scan",description="Ҷамъоварии қисмҳои сериали интихобшуда"),
-            BotCommand(command="vip_new",description="Оғози постер ва ҷамъоварии қисмҳо"),
-            BotCommand(command="vip_done",description="Анҷом ва нашри як постер"),
-            BotCommand(command="vip_cancel",description="Бекор кардани ҷамъоварӣ"),
-            BotCommand(command="vip_sources",description="Манбаъҳои VIP"),
-            BotCommand(command="vip_missing",description="Санҷиши қисмҳои гумшуда"),
-            BotCommand(command="vip_complete",description="Нашри сериали ҷамъшуда"),
+            BotCommand(command="panel",description="🛠 Панели идоракунии админ"),
+            BotCommand(command="vip_done",description="✅ Анҷом ва нашри сериал"),
+            BotCommand(command="vip_cancel",description="❌ Бекор кардани боркунӣ"),
         ],scope=BotCommandScopeChat(chat_id=VIP_ADMIN_ID))
         vip_target=PUBLIC_URL+"/vip/telegram/webhook"
         await vip_bot.set_webhook(url=vip_target,secret_token=VIP_WEBHOOK_SECRET,allowed_updates=["message","callback_query"],drop_pending_updates=False)
