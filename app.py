@@ -1736,9 +1736,17 @@ async def vip_start(message:Message):
         except ValueError: eid=0
         if not await vip_is_active(message.from_user.id):
             await message.answer("🔒 Барои тамошо обунаи VIP лозим аст.",reply_markup=vip_keyboard()); return
-        row=await pool.fetchrow("SELECT archive_message_id FROM vip_episodes WHERE id=$1 AND status='published'",eid)
-        if not row or not row["archive_message_id"]: await message.answer("Қисм ҳоло дастрас нест."); return
-        await vip_bot.copy_message(message.chat.id,VIP_DATABASE_CHANNEL,int(row["archive_message_id"]))
+        row=await pool.fetchrow("""SELECT e.archive_message_id,e.episode_number,s.title
+          FROM vip_episodes e JOIN vip_series s ON s.id=e.series_id
+          WHERE e.id=$1 AND e.status='published' AND s.status='published'""",eid)
+        if not row or not row["archive_message_id"]:
+            await message.answer("Қисм ҳоло дастрас нест."); return
+        caption=(f"🍿 <b>{html.escape(row['title'])}</b>\n"
+                 f"🎞 ҚИСМИ: <b>{int(row['episode_number'])}</b>\n"
+                 "🎙 ДУБЛЯЖ: ФОРСӢ\n"
+                 "📌 СИФАТ: HD")
+        await vip_bot.copy_message(message.chat.id,VIP_DATABASE_CHANNEL,
+            int(row["archive_message_id"]),caption=caption,parse_mode="HTML")
         return
     if payload.startswith("series_"):
         try: sid=int(payload[7:])
@@ -1782,10 +1790,22 @@ async def vip_episode_callback(call:CallbackQuery):
     if not await vip_is_active(call.from_user.id):
         await call.answer("VIP фаъол нест.",show_alert=True); return
     eid=int(call.data.split(":",1)[1])
-    row=await pool.fetchrow("SELECT archive_message_id FROM vip_episodes WHERE id=$1 AND status='published'",eid)
-    if not row or not row["archive_message_id"]: await call.answer("Қисм дастрас нест.",show_alert=True); return
-    await vip_bot.copy_message(call.message.chat.id,VIP_DATABASE_CHANNEL,int(row["archive_message_id"]))
-    await call.answer()
+    row=await pool.fetchrow("""SELECT e.archive_message_id,e.episode_number,s.title
+      FROM vip_episodes e JOIN vip_series s ON s.id=e.series_id
+      WHERE e.id=$1 AND e.status='published' AND s.status='published'""",eid)
+    if not row or not row["archive_message_id"]:
+        await call.answer("Қисм дастрас нест.",show_alert=True); return
+    caption=(f"🍿 <b>{html.escape(row['title'])}</b>\n"
+             f"🎞 ҚИСМИ: <b>{int(row['episode_number'])}</b>\n"
+             "🎙 ДУБЛЯЖ: ФОРСӢ\n"
+             "📌 СИФАТ: HD")
+    try:
+        await vip_bot.copy_message(call.message.chat.id,VIP_DATABASE_CHANNEL,
+            int(row["archive_message_id"]),caption=caption,parse_mode="HTML")
+        await call.answer("Видео фиристода шуд.")
+    except Exception:
+        log.exception("VIP episode delivery failed: user=%s episode_id=%s",call.from_user.id,eid)
+        await call.answer("Видео фиристода нашуд. Баъдтар кӯшиш кун.",show_alert=True)
 
 @vip_dp.callback_query(lambda c:c.data=="vip_buy")
 async def vip_buy(call:CallbackQuery):
