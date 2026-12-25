@@ -1677,7 +1677,7 @@ async def vip_manual_media_handler(message:Message):
             await pool.execute("UPDATE vip_series SET poster_archive_id=$2 WHERE id=$1",sid,int(copied.message_id))
             state["poster_archive_id"]=int(copied.message_id)
             state["phase"]="episodes"
-            await message.answer("✅ Постер нигоҳ дошта шуд. Акнун видео-қисмҳоро як-як фирист; дар caption рақами қисмро навис.")
+            await message.answer("✅ Постер нигоҳ дошта шуд. Акнун видео-қисмҳоро фирист. Бот рақами қисмро аз caption-и худи видео мехонад.")
         except Exception:
             log.exception("Manual VIP poster archive failed")
             await message.answer("❌ Постер ба бойгонии VIP нусхабардорӣ нашуд. Иҷозати ботро санҷ.")
@@ -1685,11 +1685,29 @@ async def vip_manual_media_handler(message:Message):
     is_video=bool(message.video) or bool(message.document and (message.document.mime_type or "").startswith("video/"))
     if not is_video:
         await message.answer("Ин марҳила видео-қисмҳоро қабул мекунад. Барои анҷом /vip_done навис."); return
-    caption=message.caption or message.text or ""
-    numbers=extract_episode_numbers(caption)
-    if len(numbers)!=1:
-        await message.answer("Барои ҳар видео як рақами қисм навис, мисол: Қисми 3."); return
-    episode_no=int(next(iter(numbers)))
+    # Read the episode number from the forwarded video's own caption/file name.
+    # Supports Persian, Arabic, Tajik, Russian and English episode labels and digits.
+    caption=message.caption or ""
+    file_name=getattr(message.document,"file_name",None) if message.document else None
+    source_text="\n".join(x for x in (caption,file_name or "") if x)
+    normalized=source_text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩","01234567890123456789"))
+    episode_no=None
+    episode_patterns=(
+        r"(?:قسمت|قسم|قسمتِ|episode|ep\.?|серия|серии|қисми|қисм)\s*(?:شماره|№|#)?\s*0*(\d+)",
+        r"(?:فصل|فصلِ)\s*\d+\s*[,،؛;:/|—–-]*\s*(?:قسمت|قسم)\s*0*(\d+)",
+    )
+    for pattern in episode_patterns:
+        match=re.search(pattern,normalized,re.I)
+        if match:
+            episode_no=int(match.group(1))
+            break
+    if episode_no is None:
+        numbers=extract_episode_numbers(normalized)
+        if len(numbers)==1:
+            episode_no=int(next(iter(numbers)))
+    if episode_no is None or episode_no<1:
+        await message.answer("⚠️ Рақами қисмро аз матни видео муайян карда натавонистам. Caption-и видео бояд «قسمت 2» ё «Қисми 2» дошта бошад.")
+        return
     duplicate=await pool.fetchrow("SELECT id FROM vip_episodes WHERE series_id=$1 AND episode_number=$2",sid,episode_no)
     if duplicate:
         await message.answer(f"Қисми {episode_no} аллакай сабт шудааст."); return
@@ -1704,7 +1722,7 @@ async def vip_manual_media_handler(message:Message):
           sid,src_id,src_mid,episode_no,int(getattr(fobj,"duration",0) or 0),
           int(getattr(fobj,"file_size",0) or 0),fingerprint,int(copied.message_id),
           message.date.isoformat() if message.date else None)
-        await message.answer(f"✅ Қисми {episode_no} сабт шуд. Барои қисми дигар видео фирист ё /vip_done навис.")
+        await message.answer(f"✅ Қисми {episode_no} аз caption-и видео худкор муайян ва сабт шуд. Барои қисми дигар видео фирист ё /vip_done навис.")
     except Exception:
         log.exception("Manual VIP episode archive failed")
         await message.answer("❌ Қисм сабт нашуд. Иҷозати VIP-ботро дар бойгонии VIP санҷ.")
