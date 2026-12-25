@@ -76,6 +76,7 @@ def channel_id_list(value):
 
 SOURCE_CHANNEL=channel_value("SOURCE_CHANNEL_ID","AUTHORIZED_SOURCE_CHANNEL_ID","SOURCE_CHANNEL",default="@GEM_SERIES_TJ")
 DATABASE_CHANNEL=channel_value("DATABASE_CHANNEL_ID","DATABASE_CHANNEL",default="@database_gem_series")
+VIP_DATABASE_CHANNEL=channel_value("VIP_DATABASE_CHANNEL_ID","VIP_DATABASE_CHANNEL",default="@vip_database_gem_series")
 DESTINATION_CHANNEL=channel_value("TARGET_CHANNEL_ID","DESTINATION_CHANNEL_ID","DESTINATION_CHANNEL",default="@afsonaishab")
 # GEM SERIES requires only TM SCORE membership; ignore stale extra channel IDs from old Space secrets.
 SUBSCRIPTION_CHANNELS=["@tm_score"]
@@ -756,9 +757,9 @@ def extract_series_title(msg):
         low=line.lower()
         if not line or line.startswith("#") or "t.me/" in low or "https://" in low:
             continue
-        if re.search(r"(қисми?|кисми?|серия)\s*\d+",low):
+        if re.search(r"(қисми?|кисми?|серия|قسمت(?:ها|های)?|اپیزود)\s*[0-9۰-۹٠-٩]+",low):
             continue
-        if any(word in low for word in ("дубляж","истехсол","истеҳсол","сифат","quality","тамошо кардан")):
+        if any(word in low for word in ("дубляж","دوبله","زیرنویس","کیفیت","کارگردان","قسمت","اپیزود","فصل","استودیو","دانلود","تماشا","تولید","истехсол","истеҳсол","сифат","quality","тамошо кардан")):
             continue
         return line[:120]
     return ""
@@ -1070,8 +1071,9 @@ series_import_waiting=set()
 def extract_episode_numbers(text):
     """Return every episode number expressed in a banner/caption, including ranges."""
     raw=tg_text(text).lower()
+    raw=raw.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩","01234567890123456789"))
     episodes=set()
-    label=r"(?:қисм(?:и|ҳо)?|кисм(?:и|хо)?|серия(?:ҳо)?)"
+    label=r"(?:қ(?:и|ы)см(?:и|ҳо|хо)?|قسمت(?:ها|های)?|اپیزود(?:ها)?|قسم(?:ت)?|серия(?:ҳо)?)"
     # Forms: "қисмҳои 1-5", "серия 1, 2 ва 3", and repeated labels.
     for match in re.finditer(label+r"\s*(?:№|#)?\s*(\d+)(?:\s*(?:-|–|—|то)\s*(\d+))?",raw,re.I):
         first=int(match.group(1))
@@ -1109,7 +1111,7 @@ def parse_series_request(text):
     return (lines[0][:120] if lines else None),episodes
 
 def normalize_series_name(value):
-    return re.sub(r"[^a-zа-яёғқҳҷӯӣў0-9]+","",str(value or "").lower())
+    return re.sub(r"[^a-zа-яёғқҳҷӯӣўءاآبتثجحخدذرزسشصضطظعغفقکلمنوهیپچژگک0-9]+","",str(value or "").lower())
 
 @dp.message(lambda message: (message.text or "").strip().split("@",1)[0] == "/series")
 async def series_command(message:Message):
@@ -1331,6 +1333,11 @@ async def vip_fetch_from_source_bot(post):
         log.exception("VIP source bot fetch failed: @%s",username)
     return None,None
 
+def vip_message_text(msg):
+    f=getattr(msg,"file",None)
+    name=getattr(f,"name",None) or ""
+    return "\\n".join(x for x in [tg_text(getattr(msg,"message","")),str(name)] if x)
+
 def vip_parse_series_request(text_value):
     raw=tg_text(text_value or "").strip()
     title,nums=parse_series_request(raw)
@@ -1343,7 +1350,7 @@ async def vip_store_episode(series_id,source_entity,source_msg,media_msg,media_e
     f=getattr(media_msg,"file",None)
     fingerprint=":".join([str(getattr(getattr(media_msg,"document",None),"id","")),
         str(getattr(f,"size",0) or 0),str(getattr(f,"duration",0) or 0)])
-    archived=await user_client.forward_messages(entity=DATABASE_CHANNEL,messages=media_msg,from_peer=media_entity)
+    archived=await user_client.forward_messages(entity=VIP_DATABASE_CHANNEL,messages=media_msg,from_peer=media_entity)
     if isinstance(archived,list): archived=archived[0]
     await pool.execute("""INSERT OR IGNORE INTO vip_episodes
       (series_id,source_chat_id,source_message_id,episode_number,duration,file_size,fingerprint,archive_message_id,source_date,status)
@@ -1363,7 +1370,7 @@ async def vip_import_series(title,requested,poster_message=None,reply_target=Non
     await pool.execute("UPDATE vip_series SET expected_count=$2 WHERE id=$1 AND (expected_count IS NULL OR expected_count<$2)",sid,max(requested))
     if poster_message:
         try:
-            copied=await vip_bot.copy_message(DATABASE_CHANNEL,poster_message.chat.id,poster_message.message_id)
+            copied=await vip_bot.copy_message(VIP_DATABASE_CHANNEL,poster_message.chat.id,poster_message.message_id)
             await pool.execute("UPDATE vip_series SET poster_archive_id=$2 WHERE id=$1",sid,int(copied.message_id))
         except Exception: log.exception("VIP poster archive failed for series=%s",sid)
     wanted=normalize_series_name(title)
@@ -1376,7 +1383,7 @@ async def vip_import_series(title,requested,poster_message=None,reply_target=Non
             async for candidate in user_client.iter_messages(entity,limit=5000):
                 scanned+=1
                 if getattr(candidate,"out",False): continue
-                body=tg_text(getattr(candidate,"message",""))
+                body=vip_message_text(candidate)
                 candidate_title=extract_series_title(candidate)
                 c_norm=normalize_series_name(candidate_title)
                 title_match=(c_norm and (c_norm==wanted or wanted in c_norm or c_norm in wanted)) or (len(wanted)>=7 and wanted in normalize_series_name(body))
@@ -1401,12 +1408,11 @@ async def vip_import_series(title,requested,poster_message=None,reply_target=Non
     missing=sorted(set(requested)-found)
     return sid,sorted(found),missing,scanned
 
-@vip_dp.message(CommandStart())
 async def import_vip_source_message(event):
     try:
         msg=event.message
         if not msg or getattr(msg,"out",False): return
-        parsed=vip_parse_episode(getattr(msg,"message",""))
+        parsed=vip_parse_episode(vip_message_text(msg))
         if not parsed: return
         title,num=parsed
         entity=await user_client.get_entity(event.chat_id)
@@ -1431,11 +1437,12 @@ async def vip_backfill_sources():
             async for msg in user_client.iter_messages(entity,limit=2000):
                 if getattr(msg,"out",False): continue
                 if not (is_actual_video(msg) or vip_source_bot_payload(msg)): continue
-                if not vip_parse_episode(getattr(msg,"message","")): continue
+                if not vip_parse_episode(vip_message_text(msg)): continue
                 await import_vip_source_message(type("VIPEvent",(),{"message":msg,"chat_id":utils.get_peer_id(entity)})())
         except Exception: log.exception("VIP source backfill failed: %s",username)
     log.info("VIP source backfill completed")
 
+@vip_dp.message(CommandStart())
 async def vip_start(message:Message):
     parts=(message.text or "").split(maxsplit=1)
     payload=parts[1] if len(parts)>1 else ""
@@ -1446,7 +1453,7 @@ async def vip_start(message:Message):
             await message.answer("🔒 Барои тамошо обунаи VIP лозим аст.",reply_markup=vip_keyboard()); return
         row=await pool.fetchrow("SELECT archive_message_id FROM vip_episodes WHERE id=$1 AND status='published'",eid)
         if not row or not row["archive_message_id"]: await message.answer("Қисм ҳоло дастрас нест."); return
-        await vip_bot.copy_message(message.chat.id,DATABASE_CHANNEL,int(row["archive_message_id"]))
+        await vip_bot.copy_message(message.chat.id,VIP_DATABASE_CHANNEL,int(row["archive_message_id"]))
         return
     if payload.startswith("series_"):
         try: sid=int(payload[7:])
@@ -1482,7 +1489,7 @@ async def vip_episode_callback(call:CallbackQuery):
     eid=int(call.data.split(":",1)[1])
     row=await pool.fetchrow("SELECT archive_message_id FROM vip_episodes WHERE id=$1 AND status='published'",eid)
     if not row or not row["archive_message_id"]: await call.answer("Қисм дастрас нест.",show_alert=True); return
-    await vip_bot.copy_message(call.message.chat.id,DATABASE_CHANNEL,int(row["archive_message_id"]))
+    await vip_bot.copy_message(call.message.chat.id,VIP_DATABASE_CHANNEL,int(row["archive_message_id"]))
     await call.answer()
 
 @vip_dp.callback_query(lambda c:c.data=="vip_buy")
