@@ -1286,6 +1286,14 @@ vip_series_import_waiting=set()
 vip_import_context={}
 # Admin-only manual poster + multi-episode publishing wizard.
 vip_manual_import_state={}
+vip_admin_title_waiting=set()
+
+def vip_admin_panel_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="➕ Илова кардани сериал",callback_data="vip_admin_add")],
+        [InlineKeyboardButton(text="📚 Рӯйхати сериалҳо",callback_data="vip_admin_list")],
+        [InlineKeyboardButton(text="❌ Бекор кардан",callback_data="vip_admin_cancel")],
+    ])
 
 def vip_active(row):
     if not row or row.get("status")!="active": return False
@@ -1616,6 +1624,56 @@ async def vip_scan_command(message:Message):
     await message.answer(f"🔎 Ҷустуҷӯи танҳо «{series['title']}» дар манбаъҳои VIP...")
     sid,found,missing,scanned=await vip_import_series(series["title"],nums,series_id=sid)
     await message.answer(f"Сериал: {series['title']}\nЁфт шуд: {len(found)}/{len(nums)}\nҚисмҳо: {', '.join(map(str,found)) or '—'}\nГумшуда: {', '.join(map(str,missing)) or '—'}\nПостҳои санҷидашуда: {scanned}")
+
+@vip_dp.message(Command("panel"))
+async def vip_admin_panel(message:Message):
+    if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
+    await message.answer("🛠 <b>ПАНЕЛИ GEM SERIES</b>\n\nБарои иловаи сериал тугмаро пахш кун.",parse_mode="HTML",reply_markup=vip_admin_panel_keyboard())
+
+@vip_dp.callback_query(lambda c:c.data=="vip_admin_add")
+async def vip_admin_add_callback(call:CallbackQuery):
+    if not call.from_user or call.from_user.id!=VIP_ADMIN_ID:
+        await call.answer("Танҳо барои администратор.",show_alert=True); return
+    vip_admin_title_waiting.add(call.from_user.id)
+    await call.message.answer("✍️ Номи сериалро фирист.")
+    await call.answer()
+
+@vip_dp.callback_query(lambda c:c.data=="vip_admin_list")
+async def vip_admin_list_callback(call:CallbackQuery):
+    if not call.from_user or call.from_user.id!=VIP_ADMIN_ID:
+        await call.answer("Дастрасӣ манъ аст.",show_alert=True); return
+    async with pool.lock:
+        cur=await pool.connection.execute("SELECT title,status FROM vip_series WHERE status IN ('collecting','complete','published') ORDER BY title COLLATE NOCASE LIMIT 80")
+        rows=await cur.fetchall()
+    labels={"collecting":"🟡 Бор шуда истодааст","complete":"🟢 Тайёр","published":"📢 Нашр шудааст"}
+    await call.message.answer("📚 <b>РӮЙХАТИ СЕРИАЛҲО</b>\n\n"+("\n".join("🎬 "+html.escape(x["title"])+" — "+labels.get(x["status"],x["status"]) for x in rows) if rows else "Ҳоло сериал нест."),parse_mode="HTML")
+    await call.answer()
+
+@vip_dp.callback_query(lambda c:c.data=="vip_admin_cancel")
+async def vip_admin_cancel_callback(call:CallbackQuery):
+    if not call.from_user or call.from_user.id!=VIP_ADMIN_ID:
+        await call.answer("Дастрасӣ манъ аст.",show_alert=True); return
+    vip_admin_title_waiting.discard(call.from_user.id)
+    state=vip_manual_import_state.pop(call.from_user.id,None)
+    if state:
+        await pool.execute("UPDATE vip_series SET status='cancelled' WHERE id=$1 AND status='collecting'",state["series_id"])
+    await call.message.answer("❌ Амалиёт бекор шуд.")
+    await call.answer()
+
+@vip_dp.message(lambda m: bool(m.from_user and m.from_user.id==VIP_ADMIN_ID and m.from_user.id in vip_admin_title_waiting and m.text and not m.text.startswith("/")))
+async def vip_admin_receive_title(message:Message):
+    uid=message.from_user.id
+    title=(message.text or "").strip()
+    vip_admin_title_waiting.discard(uid)
+    norm=normalize_series_name(title)
+    existing=await pool.fetchrow("SELECT id,status FROM vip_series WHERE normalized_title=$1 AND status IN ('collecting','complete','published') ORDER BY id DESC LIMIT 1",norm)
+    if existing:
+        await message.answer("⚠️ Ин сериал аллакай ҳаст (ID "+str(existing["id"])+", "+str(existing["status"])+"). Дубора нашр намешавад.",reply_markup=vip_admin_panel_keyboard())
+        return
+    await pool.execute("INSERT INTO vip_series(title,normalized_title,status) VALUES($1,$2,'collecting')",title,norm)
+    row=await pool.fetchrow("SELECT id FROM vip_series WHERE normalized_title=$1 AND status='collecting' ORDER BY id DESC LIMIT 1",norm)
+    vip_manual_import_state[uid]={"series_id":int(row["id"]),"title":title,"phase":"poster"}
+    await message.answer("🎬 "+html.escape(title)+"\n\n1️⃣ Постерро фирист.\n2️⃣ Ҳамаи видео-қисмҳоро фирист.\n3️⃣ Дар охир /vip_done навис.",parse_mode="HTML")
 
 @vip_dp.message(Command("vip_new"))
 async def vip_new_command(message:Message):
