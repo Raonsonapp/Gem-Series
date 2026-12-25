@@ -1680,16 +1680,19 @@ async def vip_admin_receive_title(message:Message):
 async def vip_series_batch_command(message:Message):
     if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
     parts=(message.text or "").split()
-    if len(parts)!=2 or not parts[1].isdigit() or int(parts[1])<1:
-        await message.answer("Истифода: /series 7 — шумораи видеоҳои ҳамин бор.")
+    if len(parts)==1:
+        count=1
+    elif len(parts)==2 and parts[1].isdigit() and int(parts[1])>=1:
+        count=int(parts[1])
+    else:
+        await message.answer("Истифода: /series — 1 қисм, ё /series 7 — 7 қисм.")
         return
-    count=int(parts[1])
     vip_manual_import_state[message.from_user.id]={"phase":"series_batch","expected_batch":count,"received":0}
     await message.answer(
-        f"🎬 Барои ин бор {count} видео фирист.\n\n"
-        "🆕 СЕРИАЛИ НАВ: аввал як постер фирист ва номи сериалро дар caption-и акс навис; баъд видеоҳо.\n"
-        "➕ ИДОМАИ СЕРИАЛ: постер лозим нест; дар caption-и видеои аввал номи сериал ва рақами қисми навро навис (масалан: Daha 17 — Қисми 8).\n\n"
-        "Бот баъди гирифтани ҳамаи видеоҳо худаш постери сериалро дар канал нашр ё нав мекунад."
+        f"🎬 Шумораи видеоҳо: {count}.\n\n"
+        "🆕 СЕРИАЛИ НАВ: танҳо як постерро бо номи сериал дар caption фирист; баъд видеоҳо.\n"
+        "➕ СЕРИАЛИ ҚАБЛӢ: постер дигар лозим нест. Дар caption-и видеои аввал номи сериал ва рақами қисми навро навис (масалан: Daha 17 — Қисми 8).\n\n"
+        "Баъди гирифтани видеоҳо бот ҳамон постери сабтшударо истифода мебарад ва пости VIP-ро нав мекунад."
     )
 
 @vip_dp.message(Command("vip_new"))
@@ -2400,7 +2403,7 @@ async def lifespan(app:FastAPI):
         ])
         await vip_bot.set_my_commands([
             BotCommand(command="panel",description="🛠 Панели идоракунии админ"),
-            BotCommand(command="series",description="🎬 Илова ё идомаи сериал: /series 7"),
+            BotCommand(command="series",description="🎬 1 қисм ё /series 7 барои 7 қисм"),
             BotCommand(command="vip_done",description="✅ Анҷом ва нашри сериал"),
             BotCommand(command="vip_cancel",description="❌ Бекор кардани боркунӣ"),
         ],scope=BotCommandScopeChat(chat_id=VIP_ADMIN_ID))
