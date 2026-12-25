@@ -76,6 +76,9 @@ Payment configuration (set on this Space; use the same receiving account values 
 
 The DC and Alif URLs are deep links to the bank payment apps/pages; they are not payment confirmations. The admin must inspect the receipt and confirm the actual incoming transfer before approving a subscription.
 
+### Separate VIP archive channel
+Set `VIP_DATABASE_CHANNEL_ID` to the numeric Telegram channel ID for the private VIP archive channel (format usually starts with `-100`). The invite URL is not a valid channel ID and must not be put into this variable. First join the private archive channel with the Telegram account used for the MTProto session, add the VIP bot as an administrator with permission to read/copy posts, and make sure the MTProto account can forward source media into it. In the VIP bot, forward a normal post from that private archive and run `/vip_db_id`; use the returned numeric ID as `VIP_DATABASE_CHANNEL_ID` in Hugging Face Secrets. Free-bot archive remains configured separately through `DATABASE_CHANNEL_ID`.
+
 ### VIP source ingestion and publishing
 The MTProto listener resolves all seven configured VIP source channels and listens for new posts. It also performs a bounded backfill of recent source history after startup. Direct video posts are archived immediately when their captions contain a recognizable series title and episode number. If a source post includes a Telegram bot deep link with a `start` payload, the importer can attempt the source bot's public start flow using the already-authorized MTProto account and the post's own watch/download buttons. It does not join sponsor channels, bypass subscription gates, or retrieve content that the account is not authorized to access. Unsupported bot flows and gated posts are logged and skipped.
 
