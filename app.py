@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS gem_listener_sessions(
  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS gem_posts_status_idx ON gem_posts(status);
-CREATE TABLE IF NOT EXISTS vip_series(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,normalized_title TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'collecting',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS vip_series(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT NOT NULL,normalized_title TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'collecting',poster_archive_id INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS vip_episodes(id INTEGER PRIMARY KEY AUTOINCREMENT,series_id INTEGER NOT NULL,source_chat_id INTEGER NOT NULL,source_message_id INTEGER NOT NULL,episode_number INTEGER NOT NULL,duration INTEGER DEFAULT 0,file_size INTEGER DEFAULT 0,fingerprint TEXT,archive_message_id INTEGER,source_date TEXT,status TEXT DEFAULT 'stored',UNIQUE(source_chat_id,source_message_id));
 CREATE INDEX IF NOT EXISTS vip_episode_order_idx ON vip_episodes(series_id,episode_number);
 CREATE TABLE IF NOT EXISTS vip_payment_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,receipt_file_id TEXT,receipt_type TEXT,payment_method TEXT,amount REAL NOT NULL DEFAULT 20.0,status TEXT DEFAULT 'pending',created_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -197,6 +197,10 @@ async def open_database():
     columns={row[1] for row in await cur.fetchall()}
     if "payment_method" not in columns:
         await connection.execute("ALTER TABLE vip_payment_requests ADD COLUMN payment_method TEXT")
+    cur=await connection.execute("PRAGMA table_info(vip_series)")
+    series_columns={row[1] for row in await cur.fetchall()}
+    if "poster_archive_id" not in series_columns:
+        await connection.execute("ALTER TABLE vip_series ADD COLUMN poster_archive_id INTEGER")
     if "amount" not in columns:
         await connection.execute("ALTER TABLE vip_payment_requests ADD COLUMN amount REAL NOT NULL DEFAULT 20.0")
     await connection.commit()
@@ -1261,10 +1265,14 @@ async def start_handler(message:Message):
 
 # GEM SERIES VIP EXTENSION
 vip_receipt_waiting=set()
+vip_series_import_waiting=set()
 
 def vip_active(row):
     if not row or row.get("status")!="active": return False
-    try: return datetime.fromisoformat(row["expires_at"]) > datetime.now(timezone.utc)
+    try:
+        expiry=datetime.fromisoformat(row["expires_at"])
+        if expiry.tzinfo is None: expiry=expiry.replace(tzinfo=timezone.utc)
+        return expiry > datetime.now(timezone.utc)
     except Exception: return False
 
 async def vip_is_active(uid):
@@ -1275,21 +1283,167 @@ def vip_keyboard():
       [InlineKeyboardButton(text="💎 Харидани VIP — 20 сомонӣ / 30 рӯз",callback_data="vip_buy")],
       [InlineKeyboardButton(text="📅 Вазъи обуна",callback_data="vip_status")]])
 
+def vip_source_bot_payload(msg):
+    candidates=[getattr(msg,"message","") or ""]
+    for row in (getattr(msg,"buttons",None) or []):
+        for button in row:
+            candidates.extend([getattr(button,"url","") or "",getattr(button,"text","") or ""])
+    for ent in (getattr(msg,"entities",None) or []):
+        candidates.extend([getattr(ent,"url","") or "",getattr(ent,"text","") or ""])
+    for value in candidates:
+        match=re.search(r"(?:https?://)?t\.me/([A-Za-z][A-Za-z0-9_]{4,})\?start=([A-Za-z0-9_-]+)",value,re.I)
+        if match and not match.group(1).lower().endswith("bot") is False:
+            username=match.group(1)
+            if username.lower() not in {"gemseriestvbot","vip_gem_series_bot"}:
+                return username,match.group(2)
+    return None
+
+async def vip_fetch_from_source_bot(post):
+    """Fetch only public media explicitly offered by the source bot to the connected account."""
+    link=vip_source_bot_payload(post)
+    if not link: return None,None
+    username,payload=link
+    try:
+        entity=await user_client.get_entity("@"+username)
+        async with user_client.conversation(entity,timeout=35,exclusive=True) as conv:
+            await conv.send_message("/start "+payload)
+            for _ in range(10):
+                try: response=await conv.get_response()
+                except asyncio.TimeoutError: break
+                if is_actual_video(response): return response,entity
+                buttons=getattr(response,"buttons",None) or []
+                clicked=False
+                for ri,row in enumerate(buttons):
+                    for ci,button in enumerate(row):
+                        label=(getattr(button,"text","") or "").lower()
+                        if any(x in label for x in ("тамош","смотреть","watch","видео","download","загруз","▶")):
+                            try:
+                                await response.click(ri,ci); clicked=True; break
+                            except Exception: log.exception("VIP source bot button click failed: @%s",username)
+                    if clicked: break
+                if not clicked: break
+    except FloodWaitError as exc:
+        log.warning("VIP source bot flood wait @%s: %s",username,getattr(exc,"seconds",0))
+    except Exception:
+        log.exception("VIP source bot fetch failed: @%s",username)
+    return None,None
+
+def vip_parse_series_request(text_value):
+    raw=tg_text(text_value or "").strip()
+    title=extract_series_title(type("Msg",(),{"message":raw})())
+    nums=extract_episode_numbers(raw)
+    if not nums:
+        # Support compact ranges such as "1-20 қисм" or "1–20 серия".
+        m=re.search(r"(\d{1,3})\s*[-–—]\s*(\d{1,3})\s*(?:қисм|кисм|серия)",raw,re.I)
+        if m:
+            nums=set(range(int(m.group(1)),int(m.group(2))+1))
+    return title,nums
+
+async def vip_store_episode(series_id,source_entity,source_msg,media_msg,media_entity,episode_no):
+    src_id=int(utils.get_peer_id(source_entity))
+    exists=await pool.fetchrow("SELECT id FROM vip_episodes WHERE source_chat_id=$1 AND source_message_id=$2",src_id,int(source_msg.id))
+    if exists: return False
+    f=getattr(media_msg,"file",None)
+    fingerprint=":".join([str(getattr(getattr(media_msg,"document",None),"id","")),
+        str(getattr(f,"size",0) or 0),str(getattr(f,"duration",0) or 0)])
+    archived=await user_client.forward_messages(entity=DATABASE_CHANNEL,messages=media_msg,from_peer=media_entity)
+    if isinstance(archived,list): archived=archived[0]
+    await pool.execute("""INSERT OR IGNORE INTO vip_episodes
+      (series_id,source_chat_id,source_message_id,episode_number,duration,file_size,fingerprint,archive_message_id,source_date,status)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'stored')""",
+      series_id,src_id,int(source_msg.id),int(episode_no),int(getattr(f,"duration",0) or 0),
+      int(getattr(f,"size",0) or 0),fingerprint,int(archived.id),
+      source_msg.date.isoformat() if source_msg.date else None)
+    return True
+
+async def vip_import_series(title,requested,poster_message=None,reply_target=None):
+    norm=normalize_series_name(title)
+    series=await pool.fetchrow("SELECT * FROM vip_series WHERE normalized_title=$1 AND status IN ('collecting','complete') ORDER BY id DESC LIMIT 1",norm)
+    if not series:
+        await pool.execute("INSERT INTO vip_series(title,normalized_title,status) VALUES($1,$2,'collecting')",title,norm)
+        series=await pool.fetchrow("SELECT * FROM vip_series WHERE normalized_title=$1 ORDER BY id DESC LIMIT 1",norm)
+    sid=int(series["id"])
+    if poster_message:
+        try:
+            copied=await vip_bot.copy_message(DATABASE_CHANNEL,poster_message.chat.id,poster_message.message_id)
+            await pool.execute("UPDATE vip_series SET poster_archive_id=$2 WHERE id=$1",sid,int(copied.message_id))
+        except Exception: log.exception("VIP poster archive failed for series=%s",sid)
+    wanted=normalize_series_name(title)
+    found=set()
+    scanned=0
+    for username in VIP_SOURCE_CHANNELS:
+        try:
+            entity=await user_client.get_entity(username)
+            src_id=int(utils.get_peer_id(entity))
+            async for candidate in user_client.iter_messages(entity,limit=5000):
+                scanned+=1
+                if getattr(candidate,"out",False): continue
+                body=tg_text(getattr(candidate,"message",""))
+                candidate_title=extract_series_title(candidate)
+                c_norm=normalize_series_name(candidate_title)
+                title_match=(c_norm and (c_norm==wanted or wanted in c_norm or c_norm in wanted)) or (len(wanted)>=7 and wanted in normalize_series_name(body))
+                if not title_match: continue
+                candidate_nums=extract_episode_numbers(body)
+                if not candidate_nums: 
+                    parsed=vip_parse_episode(body)
+                    if parsed: candidate_nums={parsed[1]}
+                for number in sorted(set(requested).intersection(candidate_nums)-found):
+                    media_msg,media_entity=candidate,None
+                    if not is_actual_video(candidate):
+                        media_msg,media_entity=await vip_fetch_from_source_bot(candidate)
+                    if not media_msg or not media_entity:
+                        log.info("VIP candidate lacks accessible video: source=%s msg=%s ep=%s",username,candidate.id,number)
+                        continue
+                    if await vip_store_episode(sid,entity,candidate,media_msg,media_entity,number):
+                        found.add(number)
+                if set(requested).issubset(found): break
+            if set(requested).issubset(found): break
+        except Exception:
+            log.exception("VIP source scan failed: %s",username)
+    missing=sorted(set(requested)-found)
+    return sid,sorted(found),missing,scanned
+
 @vip_dp.message(CommandStart())
 async def vip_start(message:Message):
     parts=(message.text or "").split(maxsplit=1)
-    if len(parts)>1 and parts[1].startswith("ep_"):
-        try: eid=int(parts[1][3:])
+    payload=parts[1] if len(parts)>1 else ""
+    if payload.startswith("ep_"):
+        try: eid=int(payload[3:])
         except ValueError: eid=0
         if not await vip_is_active(message.from_user.id):
             await message.answer("🔒 Барои тамошо обунаи VIP лозим аст.",reply_markup=vip_keyboard()); return
         row=await pool.fetchrow("SELECT archive_message_id FROM vip_episodes WHERE id=$1 AND status='published'",eid)
         if not row or not row["archive_message_id"]: await message.answer("Қисм ҳоло дастрас нест."); return
-        try: await vip_bot.copy_message(message.chat.id,DATABASE_CHANNEL,int(row["archive_message_id"]))
-        except Exception:
-            log.exception("VIP delivery failed"); await message.answer("Видео ҳоло дастрас нест.")
+        await vip_bot.copy_message(message.chat.id,DATABASE_CHANNEL,int(row["archive_message_id"]))
         return
-    await message.answer("💎 <b>GEM SERIES VIP</b>\n\n20 сомонӣ / 30 рӯз.\nПардохт дастӣ тасдиқ мешавад.",parse_mode="HTML",reply_markup=vip_keyboard())
+    if payload.startswith("series_"):
+        try: sid=int(payload[7:])
+        except ValueError: sid=0
+        if not await vip_is_active(message.from_user.id):
+            await message.answer("🔒 Барои дидани қисмҳо VIP лозим аст.",reply_markup=vip_keyboard()); return
+        await vip_show_episodes(message.chat.id,sid); return
+    await message.answer("💎 <b>GEM SERIES VIP</b>\n\n20 сомонӣ / 30 рӯз.\nБарои тамошои сериалҳо обунаи фаъол лозим аст.",parse_mode="HTML",reply_markup=vip_keyboard())
+
+async def vip_show_episodes(chat_id,sid):
+    series=await pool.fetchrow("SELECT * FROM vip_series WHERE id=$1 AND status='published'",sid)
+    if not series: await vip_bot.send_message(chat_id,"Сериал ҳоло дастрас нест."); return
+    async with pool.lock:
+        cur=await pool.connection.execute("SELECT id,episode_number FROM vip_episodes WHERE series_id=? AND status='published' ORDER BY episode_number",(sid,))
+        rows=await cur.fetchall()
+    buttons=[]
+    for row in rows:
+        buttons.append([InlineKeyboardButton(text=f"▶️ Қисми {row['episode_number']}",callback_data=f"vip_ep:{row['id']}")])
+    await vip_bot.send_message(chat_id,"🎬 <b>"+html.escape(series["title"])+"</b>\n📺 "+str(len(rows))+" қисм\n\nҚисмро интихоб кун:",parse_mode="HTML",reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+
+@vip_dp.callback_query(lambda c:c.data and c.data.startswith("vip_ep:"))
+async def vip_episode_callback(call:CallbackQuery):
+    if not await vip_is_active(call.from_user.id):
+        await call.answer("VIP фаъол нест.",show_alert=True); return
+    eid=int(call.data.split(":",1)[1])
+    row=await pool.fetchrow("SELECT archive_message_id FROM vip_episodes WHERE id=$1 AND status='published'",eid)
+    if not row or not row["archive_message_id"]: await call.answer("Қисм дастрас нест.",show_alert=True); return
+    await vip_bot.copy_message(call.message.chat.id,DATABASE_CHANNEL,int(row["archive_message_id"]))
+    await call.answer()
 
 @vip_dp.callback_query(lambda c:c.data=="vip_buy")
 async def vip_buy(call:CallbackQuery):
@@ -1303,11 +1457,9 @@ async def vip_buy(call:CallbackQuery):
 
 @vip_dp.callback_query(lambda c:c.data and c.data.startswith(("vippay_dc_","vippay_alif_")))
 async def vip_choose_payment_method(call:CallbackQuery):
-    parts=call.data.split("_")
-    method=parts[1]; rid=int(parts[2])
+    parts=call.data.split("_"); method=parts[1]; rid=int(parts[2])
     req=await pool.fetchrow("SELECT * FROM vip_payment_requests WHERE id=$1 AND user_id=$2 AND status='pending'",rid,int(call.from_user.id))
-    if not req:
-        await call.answer("Фармоиш ёфт нашуд. Аз нав кӯшиш кун.",show_alert=True); return
+    if not req: await call.answer("Фармоиш ёфт нашуд.",show_alert=True); return
     amount=20.0
     if method=="dc":
         card=os.getenv("VIP_RECEIVING_CARD_NUMBER","").strip()
@@ -1325,12 +1477,9 @@ async def vip_choose_payment_method(call:CallbackQuery):
         kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💳 Кушодани пардохт",url=pay_url)]])
         msg=f"💳 Усул: <b>{bank}</b>\n💰 Маблағи дақиқ: <b>20.00 сомонӣ</b>\n\nПас аз пардохт расидро (скриншот) ба ҳамин бот фирист. Расидро администратор месанҷад."
     else:
-        kb=None
         missing="VIP_RECEIVING_CARD_NUMBER" if method=="dc" else "VIP_ALIF_RECEIVING_ACCOUNT"
-        msg=f"⚠️ Пайванди {bank} ҳоло танзим нашудааст. Администратор бояд Secret-и <code>{missing}</code>-ро дар Hugging Face илова кунад."
-    await call.message.answer(msg,parse_mode="HTML",reply_markup=kb)
-    await call.answer()
-
+        kb=None; msg=f"⚠️ Пайванди {bank} танзим нашудааст. Secret-и {missing}-ро илова кун."
+    await call.message.answer(msg,parse_mode="HTML",reply_markup=kb); await call.answer()
 
 @vip_dp.callback_query(lambda c:c.data=="vip_status")
 async def vip_status(call:CallbackQuery):
@@ -1340,20 +1489,19 @@ async def vip_status(call:CallbackQuery):
 
 @vip_dp.message(lambda m: bool(m.from_user and (m.photo or m.document)))
 async def vip_receipt(message:Message):
-    uid=int(message.from_user.id); photo=bool(message.photo)
-    fid=message.photo[-1].file_id if photo else message.document.file_id
-    kind="photo" if photo else "document"
-    req=await pool.fetchrow("SELECT id FROM vip_payment_requests WHERE user_id=$1 AND status='pending' ORDER BY id DESC LIMIT 1",uid)
+    uid=int(message.from_user.id)
+    req=await pool.fetchrow("SELECT id,payment_method,amount FROM vip_payment_requests WHERE user_id=$1 AND status='pending' ORDER BY id DESC LIMIT 1",uid)
     if not req: return
+    photo=bool(message.photo); fid=message.photo[-1].file_id if photo else message.document.file_id
+    kind="photo" if photo else "document"
     await pool.execute("UPDATE vip_payment_requests SET receipt_file_id=$2,receipt_type=$3 WHERE id=$1",req["id"],fid,kind)
     kb=InlineKeyboardMarkup(inline_keyboard=[[
       InlineKeyboardButton(text="✅ Тасдиқ",callback_data="vipok_"+str(req["id"])),
       InlineKeyboardButton(text="❌ Рад",callback_data="vipno_"+str(req["id"]))]])
-    caption="💎 GEM SERIES VIP receipt\nUser ID: "+str(uid)+"\nRequest: "+str(req["id"])+"\nAmount: 20 TJS"
+    caption=f"💎 GEM SERIES VIP receipt\nUser ID: {uid}\nRequest: {req['id']}\nMethod: {req['payment_method'] or 'unknown'}\nAmount: {req['amount'] or 20} TJS"
     if photo: await vip_bot.send_photo(VIP_ADMIN_ID,fid,caption=caption,reply_markup=kb)
     else: await vip_bot.send_document(VIP_ADMIN_ID,fid,caption=caption,reply_markup=kb)
-    vip_receipt_waiting.discard(uid)
-    await message.answer("✅ Расид ба администратор фиристода шуд. Ҷавоб баъди санҷиш меояд.")
+    await message.answer("✅ Расид ба администратор фиристода шуд. Пас аз санҷиш ҷавоб меояд.")
 
 @vip_dp.callback_query(lambda c:c.data and c.data.startswith(("vipok_","vipno_")))
 async def vip_review(call:CallbackQuery):
@@ -1364,60 +1512,85 @@ async def vip_review(call:CallbackQuery):
     now=datetime.now(timezone.utc)
     if approve:
         old=await pool.fetchrow("SELECT expires_at FROM vip_subscriptions WHERE user_id=$1",req["user_id"])
-        try: base=max(now,datetime.fromisoformat(old["expires_at"])) if old else now
+        try:
+            base=max(now,datetime.fromisoformat(old["expires_at"])) if old else now
+            if base.tzinfo is None: base=base.replace(tzinfo=timezone.utc)
         except Exception: base=now
-        end=base+timedelta(days=30)
+        finish=base+timedelta(days=30)
         await pool.execute("""INSERT INTO vip_subscriptions(user_id,starts_at,expires_at,status,approved_by) VALUES($1,$2,$3,'active',$4)
           ON CONFLICT(user_id) DO UPDATE SET starts_at=excluded.starts_at,expires_at=excluded.expires_at,status='active',approved_by=excluded.approved_by""",
-          req["user_id"],now.isoformat(),end.isoformat(),VIP_ADMIN_ID)
+          req["user_id"],now.isoformat(),finish.isoformat(),VIP_ADMIN_ID)
         await pool.execute("UPDATE vip_payment_requests SET status='approved' WHERE id=$1",rid)
         await vip_bot.send_message(req["user_id"],"🎉 Пардохт тасдиқ шуд. VIP барои 30 рӯз фаъол аст.")
         await call.message.edit_caption((call.message.caption or "")+"\n\nAPPROVED")
     else:
         await pool.execute("UPDATE vip_payment_requests SET status='rejected' WHERE id=$1",rid)
-        await vip_bot.send_message(req["user_id"],"Пардохт тасдиқ нашуд. Бо @ehson_o9 тамос гир.")
+        await vip_bot.send_message(req["user_id"],"Пардохт тасдиқ нашуд. Бо администратор тамос гир.")
         await call.message.edit_caption((call.message.caption or "")+"\n\nREJECTED")
     await call.answer("Анҷом ёфт.")
 
-def vip_parse_episode(text_value):
-    raw=tg_text(text_value or "")
-    m=re.search(r"(?:қисм(?:и)?|кисм(?:и)?|серия|episode|ep\.?)\s*[№#-]?\s*(\d{1,3})",raw,re.I)
-    if not m: m=re.search(r"(?:^|\n)\s*(\d{1,3})\s*(?:қисм|кисм|серия)",raw,re.I)
-    if not m: return None
-    title=extract_series_title(type("Msg",(),{"message":raw})())
-    return (title,int(m.group(1))) if title else None
+@vip_dp.message(Command("series"))
+async def vip_series_command(message:Message):
+    if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
+    if not user_client or not user_client.is_connected():
+        await message.answer("❌ Пайвасти MTProto фаъол нест."); return
+    vip_series_import_waiting.add(message.from_user.id)
+    await message.answer("🎬 Постер ё пости аслии сериалро аз яке аз 7 манбаи VIP ба ин ҷо Forward кун. Дар матн ном ва диапазони қисмҳо бошад, мисол: Номи сериал — қисмҳои 1–20.")
 
-async def import_vip_source_message(event):
-    try:
-        msg=event.message
-        if not msg or getattr(msg,"out",False) or not is_actual_video(msg): return
-        parsed=vip_parse_episode(getattr(msg,"message",""))
-        if not parsed:
-            log.warning("VIP video skipped: title/episode not parsed for %s/%s",event.chat_id,msg.id); return
-        title,num=parsed; entity=await user_client.get_entity(event.chat_id)
-        norm=normalize_series_name(title)
-        series=await pool.fetchrow("SELECT * FROM vip_series WHERE normalized_title=$1 AND status='collecting' ORDER BY id DESC LIMIT 1",norm)
-        if not series:
-            await pool.execute("INSERT INTO vip_series(title,normalized_title) VALUES($1,$2)",title,norm)
-            series=await pool.fetchrow("SELECT * FROM vip_series WHERE normalized_title=$1 ORDER BY id DESC LIMIT 1",norm)
-        f=getattr(msg,"file",None); doc=getattr(msg,"document",None)
-        fingerprint=str(getattr(doc,"id",""))+":"+str(getattr(f,"size",0))+":"+str(getattr(f,"duration",0))
-        archived=await user_client.forward_messages(entity=DATABASE_CHANNEL,messages=msg,from_peer=entity)
-        if isinstance(archived,list): archived=archived[0]
-        await pool.execute("""INSERT OR IGNORE INTO vip_episodes(series_id,source_chat_id,source_message_id,episode_number,duration,file_size,fingerprint,archive_message_id,source_date,status)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'stored')""",
-          series["id"],int(event.chat_id),int(msg.id),num,int(getattr(f,"duration",0) or 0),
-          int(getattr(f,"size",0) or 0),fingerprint,int(archived.id),msg.date.isoformat() if msg.date else None)
-        log.info("VIP episode archived: series=%s ep=%s",series["id"],num)
-    except Exception: log.exception("VIP source ingest failed")
+@vip_dp.message(lambda m: bool(m.from_user and m.from_user.id in vip_series_import_waiting))
+async def vip_series_import_request(message:Message):
+    if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
+    raw=message.caption or message.text or ""
+    origin=getattr(message,"forward_origin",None)
+    origin_mid=getattr(origin,"message_id",None)
+    origin_chat=getattr(origin,"chat",None)
+    if origin_chat and origin_mid:
+        try:
+            chat_id=getattr(origin_chat,"id",None)
+            source_post=await user_client.get_messages(chat_id,ids=int(origin_mid))
+            if source_post and source_post.message: raw=source_post.message
+        except Exception: log.exception("Could not read forwarded VIP banner")
+    title,nums=vip_parse_series_request(raw)
+    if not title or not nums:
+        await message.answer("⚠️ Ном ё рақами қисмҳо ёфт нашуд. Мисол: Номи сериал — қисмҳои 1–20.")
+        return
+    vip_series_import_waiting.discard(message.from_user.id)
+    await message.answer("🔎 Ҷустуҷӯи <b>"+html.escape(title)+"</b> дар 7 манбаи VIP. Қисмҳо: "+", ".join(map(str,sorted(nums))),parse_mode="HTML")
+    sid,found,missing,scanned=await vip_import_series(title,nums,message if message.photo else None)
+    text_out=f"📚 Сериал: {title}\nID: {sid}\nЁфт шуд: {len(found)}/{len(nums)}\nҚисмҳо: {', '.join(map(str,found)) or '—'}\nГумшуда: {', '.join(map(str,missing)) or '—'}\nПостҳои санҷидашуда: {scanned}\n\nБарои рӯйхат: /vip_series\nБарои нашр баъди санҷиши пуррагӣ: /vip_complete "+str(sid)
+    await message.answer(text_out)
 
 @vip_dp.message(Command("vip_series"))
 async def vip_series_list(message:Message):
     if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
     async with pool.lock:
-        cur=await pool.connection.execute("SELECT id,title,status FROM vip_series ORDER BY id DESC LIMIT 30")
+        cur=await pool.connection.execute("SELECT id,title,status FROM vip_series ORDER BY id DESC LIMIT 40")
         rows=await cur.fetchall()
     await message.answer("\n".join(f"{r['id']}. {r['title']} — {r['status']}" for r in rows) or "Ҳоло сериал нест.")
+
+@vip_dp.message(Command("vip_sources"))
+async def vip_sources_status(message:Message):
+    if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
+    async with pool.lock:
+        cur=await pool.connection.execute("SELECT username,chat_id,enabled FROM vip_sources ORDER BY username")
+        rows=await cur.fetchall()
+    await message.answer("\n".join(f"{'🟢' if r['enabled'] else '🔴'} {r['username']} — {r['chat_id']}" for r in rows) or "Ҳанӯз каналҳо пайваст нашудаанд.")
+
+@vip_dp.message(Command("vip_missing"))
+async def vip_missing(message:Message):
+    if not message.from_user or message.from_user.id!=VIP_ADMIN_ID: return
+    parts=(message.text or "").split()
+    if len(parts)!=2 or not parts[1].isdigit(): await message.answer("Истифода: /vip_missing ID"); return
+    sid=int(parts[1])
+    series=await pool.fetchrow("SELECT title FROM vip_series WHERE id=$1",sid)
+    if not series: await message.answer("Сериал ёфт нашуд."); return
+    async with pool.lock:
+        cur=await pool.connection.execute("SELECT episode_number FROM vip_episodes WHERE series_id=? ORDER BY episode_number",(sid,))
+        rows=await cur.fetchall()
+    nums=[int(x["episode_number"]) for x in rows]
+    if not nums: await message.answer("Ҳоло қисм нест."); return
+    missing=sorted(set(range(1,max(nums)+1))-set(nums))
+    await message.answer("🎬 "+series["title"]+"\nҚисмҳои сабтшуда: "+", ".join(map(str,nums))+"\nГумшуда: "+(", ".join(map(str,missing)) if missing else "нест"))
 
 @vip_dp.message(Command("vip_complete"))
 async def vip_complete(message:Message):
@@ -1429,19 +1602,23 @@ async def vip_complete(message:Message):
     async with pool.lock:
         cur=await pool.connection.execute("SELECT id,episode_number FROM vip_episodes WHERE series_id=? AND status='stored' ORDER BY episode_number",(sid,))
         eps=await cur.fetchall()
-    nums=[e["episode_number"] for e in eps]
+    nums=[int(e["episode_number"]) for e in eps]
     if not nums or nums!=list(range(1,max(nums)+1)):
-        await message.answer("❌ Қисмҳо пайдарпай нестанд; нашр қатъ шуд."); return
-    await pool.execute("UPDATE vip_series SET status='complete' WHERE id=$1",sid)
-    for ep in eps:
-        link="https://t.me/"+VIP_BOT_USERNAME+"?start=ep_"+str(ep["id"])
-        try:
-            await vip_bot.send_message(DESTINATION_CHANNEL,
-              "💎 <b>VIP</b>\n🎬 "+html.escape(series["title"])+"\n📺 Қисми "+str(ep["episode_number"])+"\n\n▶️ <a href='"+link+"'>ТАМОШО КАРДАН</a>",parse_mode="HTML")
-            await pool.execute("UPDATE vip_episodes SET status='published' WHERE id=$1",ep["id"])
-        except Exception:
-            log.exception("VIP publish failed ep=%s",ep["id"]); break
-    await message.answer("Амалиёти нашр анҷом ёфт. Шумораи қисмҳо: "+str(len(eps)))
+        await message.answer("❌ Қисмҳо пайдарпай нестанд. /vip_missing ID-ро санҷ."); return
+    poster_id=series.get("poster_archive_id")
+    caption=f"💎 VIP\n🎬 {series['title']}\n📺 {len(eps)} қисм — аз 1 то {max(nums)}"
+    kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="▶️ ТАМОШОИ ҲАМАИ ҚИСМҲО",url=f"https://t.me/{VIP_BOT_USERNAME}?start=series_{sid}")]])
+    try:
+        if poster_id:
+            sent=await vip_bot.copy_message(DESTINATION_CHANNEL,DATABASE_CHANNEL,int(poster_id),caption=caption,reply_markup=kb)
+        else:
+            sent=await vip_bot.send_message(DESTINATION_CHANNEL,caption,reply_markup=kb)
+        await pool.execute("UPDATE vip_series SET status='published' WHERE id=$1",sid)
+        await pool.execute("UPDATE vip_episodes SET status='published' WHERE series_id=$1 AND status='stored'",sid)
+        await message.answer(f"✅ Сериал дар канал бо як постер нашр шуд.\nҚисмҳо: {len(eps)}\nПости канал: {sent.message_id}")
+    except Exception:
+        log.exception("VIP series poster publish failed")
+        await message.answer("❌ Нашри постер ноком шуд. Иҷозати VIP-ботро дар канали мақсад санҷ.")
 
 async def vip_webhook(request:Request,x_telegram_bot_api_secret_token:str|None=Header(default=None)):
     if not vip_bot or not VIP_WEBHOOK_SECRET: raise HTTPException(status_code=503,detail="VIP bot is not configured")
