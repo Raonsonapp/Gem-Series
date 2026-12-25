@@ -1634,8 +1634,9 @@ async def vip_admin_panel(message:Message):
 async def vip_admin_add_callback(call:CallbackQuery):
     if not call.from_user or call.from_user.id!=VIP_ADMIN_ID:
         await call.answer("Танҳо барои администратор.",show_alert=True); return
-    vip_admin_title_waiting.add(call.from_user.id)
-    await call.message.answer("✍️ Номи сериалро фирист.")
+    vip_admin_title_waiting.discard(call.from_user.id)
+    vip_manual_import_state[call.from_user.id]={"phase":"new_poster"}
+    await call.message.answer("🖼 Акнун танҳо постери сериалро фирист ва номи сериалро дар caption-и худи акс навис. Баъд видео-қисмҳоро як-як фирист; бот аз caption рақами ҳар қисмро мехонад. Банерро барои ҳар қисм такрор намекунӣ.")
     await call.answer()
 
 @vip_dp.callback_query(lambda c:c.data=="vip_admin_list")
@@ -1655,7 +1656,7 @@ async def vip_admin_cancel_callback(call:CallbackQuery):
         await call.answer("Дастрасӣ манъ аст.",show_alert=True); return
     vip_admin_title_waiting.discard(call.from_user.id)
     state=vip_manual_import_state.pop(call.from_user.id,None)
-    if state:
+    if state and state.get("series_id"):
         await pool.execute("UPDATE vip_series SET status='cancelled' WHERE id=$1 AND status='collecting'",state["series_id"])
     await call.message.answer("❌ Амалиёт бекор шуд.")
     await call.answer()
@@ -1722,7 +1723,7 @@ async def vip_done_command(message:Message):
     ok,info=await vip_publish_series(sid)
     if ok:
         vip_manual_import_state.pop(message.from_user.id,None)
-        await message.answer(info)
+        await message.answer("🎉 "+info,reply_markup=vip_admin_panel_keyboard())
     else:
         await message.answer(info)
 
@@ -1730,7 +1731,37 @@ async def vip_done_command(message:Message):
 async def vip_manual_media_handler(message:Message):
     state=vip_manual_import_state.get(message.from_user.id)
     if not state: return
-    sid=state["series_id"]
+    if state.get("phase")=="new_poster":
+        if not message.photo:
+            await message.answer("🖼 Аввал постери сериалро ҳамчун акс фирист ва номи сериалро дар caption-и акс гузор.")
+            return
+        title=(message.caption or "").strip()
+        if not title:
+            await message.answer("⚠️ Номи сериалро дар caption-и постер навис ва боз фирист.")
+            return
+        norm=normalize_series_name(title)
+        existing=await pool.fetchrow("SELECT id,status FROM vip_series WHERE normalized_title=$1 AND status IN ('collecting','complete','published') ORDER BY id DESC LIMIT 1",norm)
+        if existing:
+            await message.answer("⚠️ Ин сериал аллакай сабт ё нашр шудааст. Барои пешгирӣ аз такрор онро дубора қабул намекунам.")
+            vip_manual_import_state.pop(message.from_user.id,None)
+            return
+        await pool.execute("INSERT INTO vip_series(title,normalized_title,status) VALUES($1,$2,'collecting')",title,norm)
+        row=await pool.fetchrow("SELECT id FROM vip_series WHERE normalized_title=$1 AND status='collecting' ORDER BY id DESC LIMIT 1",norm)
+        sid=int(row["id"])
+        try:
+            copied=await vip_bot.copy_message(VIP_DATABASE_CHANNEL,message.chat.id,message.message_id)
+            await pool.execute("UPDATE vip_series SET poster_archive_id=$2 WHERE id=$1",sid,int(copied.message_id))
+            vip_manual_import_state[message.from_user.id]={"series_id":sid,"title":title,"phase":"episodes","poster_archive_id":int(copied.message_id)}
+            await message.answer("✅ <b>"+html.escape(title)+"</b> оғоз шуд.\n\n🎞 Акнун ҳамаи видео-қисмҳоро як-як фирист. Рақами қисм аз caption-и видео гирифта мешавад.\n\nВақте тамом шуд: /vip_done",parse_mode="HTML")
+        except Exception:
+            log.exception("Manual VIP poster archive failed")
+            await pool.execute("UPDATE vip_series SET status='cancelled' WHERE id=$1",sid)
+            vip_manual_import_state.pop(message.from_user.id,None)
+            await message.answer("❌ Постер сабт нашуд. Бори дигар кӯшиш кун.")
+        return
+    sid=state.get("series_id")
+    if not sid:
+        return
     if state["phase"]=="poster":
         if not message.photo:
             await message.answer("Постерро ҳамчун акс фирист, баъд видео-қисмҳоро фирист."); return
