@@ -1750,8 +1750,57 @@ async def vip_start(message:Message):
         return
     if payload.startswith("series_"):
         try: sid=int(payload[7:])
-        except ValueError: sid=0
-        await vip_show_episodes(message.chat.id,sid); return
+        except ValueError:
+            await message.answer("Пайванди сериал нодуруст аст."); return
+        series=await pool.fetchrow("SELECT id,title FROM vip_series WHERE id=$1 AND status='published'",sid)
+        if not series:
+            await message.answer("Ин сериал ҳоло дастрас нест."); return
+        async with pool.lock:
+            cur=await pool.connection.execute(
+                "SELECT id,episode_number,archive_message_id FROM vip_episodes WHERE series_id=? AND status='published' ORDER BY episode_number",
+                (sid,)
+            )
+            episode_rows=await cur.fetchall()
+        if not episode_rows:
+            await message.answer("Ҳоло барои ин сериал қисм нашр нашудааст."); return
+        is_vip=await vip_is_active(message.from_user.id)
+        available=[e for e in episode_rows if is_vip or int(e["episode_number"])<=3]
+        if not available:
+            await message.answer("🔒 Барои тамошои қисмҳои ин сериал VIP-ро фаъол кун.",reply_markup=vip_keyboard()); return
+        await message.answer(
+            "🎬 <b>"+html.escape(series["title"])+"</b>\n"
+            f"📺 Қисмҳои дастрас: {len(available)}\n"
+            + ("💎 Ҳамаи қисмҳо барои VIP фиристода мешаванд." if is_vip else "🆓 Қисмҳои 1–3 ройгонанд. Қисмҳои 4 ба боло бо VIP дастрас мешаванд."),
+            parse_mode="HTML"
+        )
+        delivered=0
+        for episode in available:
+            if not episode["archive_message_id"]:
+                continue
+            number=int(episode["episode_number"])
+            caption=(f"🍿 <b>{html.escape(series['title'])}</b>\n"
+                     f"🎞 ҚИСМИ: <b>{number}</b>\n"
+                     "🎙 ДУБЛЯЖ: ФОРСӢ\n"
+                     "📌 СИФАТ: HD")
+            try:
+                await vip_bot.copy_message(
+                    message.chat.id,VIP_DATABASE_CHANNEL,
+                    int(episode["archive_message_id"]),
+                    caption=caption,parse_mode="HTML"
+                )
+                delivered+=1
+            except Exception:
+                log.exception("VIP series auto-delivery failed: series=%s episode=%s user=%s",
+                              sid,number,message.from_user.id)
+                await message.answer(f"⚠️ Қисми {number} фиристода нашуд.")
+        if not is_vip and len(episode_rows)>3:
+            await message.answer(
+                "🔒 Қисмҳои 4 ба боло пулакӣ мебошанд. Барои гирифтани ҳамаи қисмҳо VIP-ро фаъол кун.",
+                reply_markup=vip_keyboard()
+            )
+        log.info("VIP series auto-delivery complete: series=%s user=%s sent=%s/%s vip=%s",
+                 sid,message.from_user.id,delivered,len(available),is_vip)
+        return
     active=await vip_is_active(message.from_user.id)
     welcome=("👋 Асалому алайкум!\n\n🎬 Хуш омадед ба GEM SERIES!\n\nБарои гирифтани филм ё қисми сериал, аз канали GEM SERIES тугмаи «ТАМОШО КАРДАН»-ро пахш кунед.\n\n▶️ Видео мустақиман дар ҳамин бот ба шумо фиристода мешавад.")
     if active:
