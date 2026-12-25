@@ -1012,7 +1012,18 @@ async def start_mtproto_listener():
         log.exception("Stored MTProto session could not be decrypted; check TELETHON_SESSION_ENCRYPTION_KEY.")
         return
     user_client=TelegramClient(StringSession(session_data),API_ID,API_HASH)
-    await user_client.connect()
+    try:
+        await user_client.connect()
+    except Exception as exc:
+        # A duplicated/revoked MTProto auth key must not crash the whole Space.
+        # Keep bot/webhook services online and let the owner re-authorize one fresh session.
+        log.exception("MTProto listener connection failed (%s). Listener disabled; bot services will continue. Re-authorize the Telegram user session from /owner after stopping every other process using the old session.",type(exc).__name__)
+        try:
+            await user_client.disconnect()
+        except Exception:
+            pass
+        user_client=None
+        return
     if not await user_client.is_user_authorized():
         log.error("Stored Telegram session is no longer authorized.")
         await user_client.disconnect()
