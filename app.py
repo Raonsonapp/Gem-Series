@@ -1859,6 +1859,21 @@ async def health():
                  "last_error":webhook_info.last_error_message}
     except Exception as exc:
         webhook={"url":None,"pending":None,"last_error":type(exc).__name__}
+    vip_connected=0
+    vip_episode_count=0
+    vip_series_count=0
+    try:
+        vip_connected=await pool.fetchval("SELECT COUNT(*) FROM vip_sources WHERE enabled=1") or 0
+        vip_episode_count=await pool.fetchval("SELECT COUNT(*) FROM vip_episodes") or 0
+        vip_series_count=await pool.fetchval("SELECT COUNT(*) FROM vip_series") or 0
+    except Exception:
+        log.exception("VIP health probe failed")
+    try:
+        vip_hook_info=await vip_bot.get_webhook_info() if vip_bot else None
+        vip_hook={"url":vip_hook_info.url,"pending":vip_hook_info.pending_update_count,
+                  "last_error":vip_hook_info.last_error_message} if vip_hook_info else None
+    except Exception as exc:
+        vip_hook={"url":None,"pending":None,"last_error":type(exc).__name__}
     return {"status":"degraded" if db_status!="connected" else "healthy","database":db_status,"posts":count,
             "mtproto_session_configured":bool(session),
             "listener_connected":bool(user_client and user_client.is_connected()),
@@ -1866,7 +1881,10 @@ async def health():
             "telegram_queue_size":update_queue.qsize(),
             "telegram_webhook":webhook,
             "source_bot_cooldown_seconds":source_bot_cooldown_remaining(),
-            "source":"@"+str(SOURCE_CHANNEL).lstrip("@"),"vip_bot_configured":bool(vip_bot and VIP_WEBHOOK_SECRET),"vip_sources_configured":len(VIP_SOURCE_CHANNELS)}
+            "source":"@"+str(SOURCE_CHANNEL).lstrip("@"),
+            "vip_bot_configured":bool(vip_bot and VIP_WEBHOOK_SECRET),
+            "vip_webhook":vip_hook,"vip_sources_configured":len(VIP_SOURCE_CHANNELS),
+            "vip_sources_resolved":vip_connected,"vip_series":vip_series_count,"vip_episodes":vip_episode_count}
 
 
 def owner_key_ok(request: Request):
