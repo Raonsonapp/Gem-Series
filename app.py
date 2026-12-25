@@ -1624,10 +1624,14 @@ async def vip_new_command(message:Message):
     if not title:
         await message.answer("Истифода: /vip_new Номи сериал"); return
     norm=normalize_series_name(title)
+    existing=await pool.fetchrow("SELECT id,status FROM vip_series WHERE normalized_title=$1 AND status IN ('collecting','complete','published') ORDER BY id DESC LIMIT 1",norm)
+    if existing:
+        await message.answer(f"⚠️ Ин сериал аллакай сабт шудааст (ID {existing['id']}, ҳолат: {existing['status']}). Дубора илова намешавад.")
+        return
     await pool.execute("INSERT INTO vip_series(title,normalized_title,status) VALUES($1,$2,'collecting')",title,norm)
     row=await pool.fetchrow("SELECT id FROM vip_series WHERE normalized_title=$1 AND status='collecting' ORDER BY id DESC LIMIT 1",norm)
     vip_manual_import_state[message.from_user.id]={"series_id":int(row["id"]),"title":title,"phase":"poster"}
-    await message.answer(f"🎬 Ҷамъоварӣ оғоз шуд: {title}\n1) Аввал постери сериалро ҳамчун акс фирист.\n2) Баъд ҳамаи видео-қисмҳоро бо caption-и «Қисми 1», «Қисми 2» ва ғайра фирист.\n3) Вақте тамом шуд, /vip_done навис.")
+    await message.answer(f"🎬 <b>{html.escape(title)}</b>\n\n1️⃣ Постерро фирист.\n2️⃣ Ҳамаи видео-қисмҳоро фирист.\n3️⃣ Дар охир /vip_done навис.",parse_mode="HTML")
 
 @vip_dp.message(Command("vip_cancel"))
 async def vip_cancel_command(message:Message):
