@@ -996,6 +996,40 @@ async def import_free_since_start(source_entity):
              scanned,published,duplicates,skipped,failed)
 
 
+async def mtproto_connection_supervisor(client):
+    """Keep one authorized MTProto client alive across transient network failures."""
+    fatal_auth_errors={
+        "AuthKeyDuplicatedError","AuthKeyUnregisteredError","SessionRevokedError",
+        "UserDeactivatedError","UserDeactivatedBanError"
+    }
+    retry_delay=5
+    while client is user_client:
+        try:
+            if not client.is_connected():
+                await client.connect()
+            if not await client.is_user_authorized():
+                log.error("MTProto session is not authorized; owner must reconnect once at /owner.")
+                return
+            retry_delay=5
+            log.info("MTProto supervisor: listener connected; waiting for disconnect.")
+            await client.run_until_disconnected()
+            if client is not user_client:
+                return
+            log.warning("MTProto connection ended; reconnecting after a short delay.")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            error_name=type(exc).__name__
+            if error_name in fatal_auth_errors:
+                log.exception("MTProto authorization is invalid/revoked (%s). Stop other clients and re-authorize once at /owner.",error_name)
+                return
+            log.exception("Temporary MTProto connection error (%s); retrying in %s seconds.",error_name,retry_delay)
+        await asyncio.sleep(retry_delay)
+        retry_delay=min(retry_delay*2,120)
+        if client is not user_client:
+            return
+
+
 async def start_mtproto_listener():
     global user_client
     if user_client and user_client.is_connected():
@@ -1015,9 +1049,7 @@ async def start_mtproto_listener():
     try:
         await user_client.connect()
     except Exception as exc:
-        # A duplicated/revoked MTProto auth key must not crash the whole Space.
-        # Keep bot/webhook services online and let the owner re-authorize one fresh session.
-        log.exception("MTProto listener connection failed (%s). Listener disabled; bot services will continue. Re-authorize the Telegram user session from /owner after stopping every other process using the old session.",type(exc).__name__)
+        log.exception("MTProto listener connection failed (%s). Listener disabled; bot services will continue. Re-authorize from /owner only after stopping every other process using this session.",type(exc).__name__)
         try:
             await user_client.disconnect()
         except Exception:
@@ -1025,7 +1057,7 @@ async def start_mtproto_listener():
         user_client=None
         return
     if not await user_client.is_user_authorized():
-        log.error("Stored Telegram session is no longer authorized.")
+        log.error("Stored Telegram session is no longer authorized; reconnect once at /owner.")
         await user_client.disconnect()
         user_client=None
         return
@@ -1041,7 +1073,7 @@ async def start_mtproto_listener():
     log.info("VIP source listener ready: %s/%s",len(vip_entities),len(VIP_SOURCE_CHANNELS))
     if vip_entities: asyncio.create_task(vip_backfill_sources(),name="gem-vip-source-backfill")
     log.info("MTProto listener connected for source @%s",str(SOURCE_CHANNEL).lstrip("@"))
-    asyncio.create_task(user_client.run_until_disconnected())
+    asyncio.create_task(mtproto_connection_supervisor(user_client),name="mtproto-connection-supervisor")
     if os.getenv("BACKFILL_FROM_2026_11_10","true").lower() in {"1","true","yes"}:
         asyncio.create_task(import_free_since_start(source_entity),name="gem-series-backfill")
 
