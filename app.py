@@ -1117,7 +1117,9 @@ def extract_episode_numbers(text):
     raw=tg_text(text).lower()
     raw=raw.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩","01234567890123456789"))
     episodes=set()
-    label=r"(?:қ(?:и|ы)см(?:и|ҳо|хо)?|قسمت(?:ها|های)?|اپیزود(?:ها)?|قسم(?:ت)?|серия(?:ҳо)?)"
+    # Tajik channel captions commonly use both ҚИСМИ and КИСМИ.
+    # Accept Cyrillic К/Қ, Russian СЕРИЯ, and Persian episode labels.
+    label=r"(?:[қк](?:и|ы)см(?:и|ҳо|хо)?|قسمت(?:ها|های)?|اپیزод(?:ها)?|قسم(?:ت)?|серия(?:ҳо)?)"
     # Forms: "қисмҳои 1-5", "серия 1, 2 ва 3", and repeated labels.
     for match in re.finditer(label+r"\s*(?:№|#)?\s*(\d+)(?:\s*(?:-|–|—|то)\s*(\d+))?",raw,re.I):
         first=int(match.group(1))
