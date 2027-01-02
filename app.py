@@ -2771,28 +2771,52 @@ input{background:#0b1710;color:white;border:1px solid #ffffff28}button{border:0;
 .meta{font-size:12px;color:#9fb6a8}.empty{padding:20px;text-align:center;color:#b9cbbf}
 </style></head><body><main><h1>🔐 GEM SERIES — Идеяҳои қабулшуда</h1>
 <p class="sub">Калиди админро ворид кунед, то пешниҳодҳои корбаронро бинед.</p>
-<input id="key" type="password" placeholder="Admin Key" autocomplete="off">
-<button id="load">Намоиш додани идеяҳо</button><p id="status" class="sub"></p><section id="items"></section>
-</main><script>
-const keyInput=document.getElementById('key'),itemsBox=document.getElementById('items'),statusText=document.getElementById('status'),loadButton=document.getElementById('load');
-function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-loadButton.addEventListener('click',async()=>{
-  const adminKey=keyInput.value.trim();
-  if(!adminKey){statusText.textContent='Аввал Admin Key-ро ворид кунед.';keyInput.focus();return}
-  loadButton.disabled=true;statusText.textContent='Бор шуда истодааст...';itemsBox.innerHTML='';
-  try{
-    const response=await fetch('/api/ideas',{method:'GET',cache:'no-store',headers:{'X-Owner-Key':adminKey,'Accept':'application/json'}});
-    const raw=await response.text();let data;
-    try{data=JSON.parse(raw)}catch(_){throw Error('Ҷавоби сервер JSON нест (HTTP '+response.status+').')}
-    if(!response.ok)throw Error((data&&data.detail)||('Хатои сервер: HTTP '+response.status));
-    if(!Array.isArray(data.ideas))throw Error('Формати ҷавоби сервер нодуруст аст.');
-    statusText.textContent='Ҳамагӣ: '+data.count+' идея';
-    if(!data.ideas.length){itemsBox.innerHTML='<div class="empty">Ҳоло ягон идея пешниҳод нашудааст.</div>';return}
-    itemsBox.innerHTML=data.ideas.map(x=>'<article class="card"><div class="meta">#'+esc(x.id)+' · '+esc(x.created_at)+'</div><h3>'+esc(x.kind)+'</h3><p><b>Мушкил:</b><br>'+esc(x.problem).replace(/\n/g,'<br>')+'</p><p><b>Имкониятҳо:</b><br>'+esc(x.features||'Нишон дода нашудааст').replace(/\n/g,'<br>')+'</p><p><b>Пардохт:</b> '+esc(x.pay_intent)+'</p><p><b>Буҷа:</b> '+esc(x.budget)+'</p><p><b>Тамос:</b> '+esc(x.contact||'Надодааст')+'</p></article>').join('');
-  }catch(error){statusText.textContent='Хато: '+(error&&error.message?error.message:'Пайвастшавӣ иҷро нашуд.');}
-  finally{loadButton.disabled=false;}
-});
-</script></body></html>""")
+<form method="post" action="/ideas/admin">
+<input name="admin_key" type="password" placeholder="Admin Key" autocomplete="off" required>
+<button type="submit">Намоиш додани идеяҳо</button>
+</form></main></body></html>""")
+
+@app.post("/ideas/admin", response_class=HTMLResponse, include_in_schema=False)
+async def ideas_admin_submit(request: Request):
+    import html as html_escape
+    import hmac
+    from urllib.parse import parse_qs
+    body = (await request.body()).decode("utf-8", "replace")
+    form = parse_qs(body, keep_blank_values=True)
+    supplied = form.get("admin_key", [""])[0].strip()
+    expected = os.getenv("TELETHON_LOGIN_ADMIN_KEY", "")
+    if len(expected) < 24 or not supplied or not hmac.compare_digest(expected, supplied):
+        return HTMLResponse("""<!doctype html><html lang="tg"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#050b08;color:#fff;font:16px Arial;padding:24px"><h2>Дастрасӣ рад шуд</h2><p>Admin Key нодуруст аст ё дар сервер танзим нашудааст.</p><a style="color:#58a9ff" href="/ideas/admin">Боз кӯшиш кардан</a></body></html>""", status_code=403)
+    if pool is None:
+        return HTMLResponse("<h2>Database unavailable</h2><a href='/ideas/admin'>Бозгашт</a>", status_code=503)
+    await pool.execute("""CREATE TABLE IF NOT EXISTS idea_submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL, problem TEXT NOT NULL, features TEXT NOT NULL DEFAULT '',
+        pay_intent TEXT NOT NULL, budget TEXT NOT NULL DEFAULT '',
+        contact TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+    async with pool.lock:
+        cur = await pool.connection.execute(
+            "SELECT id,kind,problem,features,pay_intent,budget,contact,created_at FROM idea_submissions ORDER BY id DESC"
+        )
+        rows = await cur.fetchall()
+    esc = html_escape.escape
+    cards = "".join(
+        "<article class='card'><div class='meta'>#" + esc(str(row["id"])) + " · " + esc(str(row["created_at"])) +
+        "</div><h3>" + esc(str(row["kind"])) + "</h3><p><b>Мушкил:</b><br>" + esc(str(row["problem"])).replace("\\n", "<br>") +
+        "</p><p><b>Имкониятҳо:</b><br>" + esc(str(row["features"] or "Нишон дода нашудааст")).replace("\\n", "<br>") +
+        "</p><p><b>Пардохт:</b> " + esc(str(row["pay_intent"])) + "</p><p><b>Буҷа:</b> " + esc(str(row["budget"])) +
+        "</p><p><b>Тамос:</b> " + esc(str(row["contact"] or "Надодааст")) + "</p></article>"
+        for row in rows
+    ) or "<div class='empty'>Ҳоло ягон идея пешниҳод нашудааст.</div>"
+    page = """<!doctype html><html lang="tg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>GEM SERIES — Идеяҳо</title><style>
+    body{margin:0;padding:20px 13px 40px;background:#050b08;color:#eef8f2;font:15px system-ui,Arial}
+    main{max-width:720px;margin:15px auto}h1{font-size:24px}.card{margin:12px 0;padding:17px;border:1px solid #ffffff20;border-radius:17px;background:#0d1912;overflow-wrap:anywhere}
+    .meta,.sub{font-size:12px;color:#9fb6a8}.empty{padding:20px;text-align:center;color:#b9cbbf}a{color:#58a9ff}
+    </style></head><body><main><h1>🔐 GEM SERIES — Идеяҳои қабулшуда</h1><p class="sub">Ҳамагӣ: COUNT идея</p>CARDS<p><a href="/ideas/admin">Бозгашт</a></p></main></body></html>"""
+    page = page.replace("COUNT", str(len(rows))).replace("CARDS", cards)
+    return HTMLResponse(page)
 
 @app.post("/api/ideas")
 async def submit_idea(request: Request):
