@@ -2711,52 +2711,59 @@ def report_zerogpu_startup():
 async def ideas_page():
     return HTMLResponse("""<!doctype html>
 <html lang="tg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#07110d"><title>GEM SERIES — Идея пешниҳод кун</title>
+<meta name="theme-color" content="#07111b"><title>Idea Space — Пешниҳоди идея</title>
 <style>
 :root{color-scheme:dark}*{box-sizing:border-box}
-body{margin:0;min-height:100vh;padding:22px 14px 34px;font-family:Inter,system-ui,Arial,sans-serif;color:#eef8f2;
-background:radial-gradient(ellipse at 15% 5%,#123b2a 0,transparent 42%),radial-gradient(ellipse at 90% 85%,#102b4c 0,transparent 40%),#050b08}
-main{width:min(100%,560px);margin:18px auto;padding:25px;border:1px solid #ffffff20;border-radius:27px;
-background:linear-gradient(145deg,#ffffff15,#ffffff07);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
-box-shadow:0 24px 80px #0008}
-.brand{display:flex;align-items:center;gap:12px}.mark{width:46px;height:46px;display:grid;place-items:center;border-radius:15px;
-background:linear-gradient(135deg,#2edb83,#287dff);color:#04130c;font-size:23px;font-weight:900}
-h1{font-size:25px;margin:0}p{color:#b7c9bf;line-height:1.55}.intro{margin:18px 0 22px}
-label{display:block;font-size:13px;color:#c5d8cd;margin:15px 0 7px}
-input,select,textarea{width:100%;border:1px solid #ffffff24;border-radius:13px;padding:14px;background:#07130edb;color:#f3fff7;
-font:inherit;outline:none}input:focus,select:focus,textarea:focus{border-color:#35d88a;box-shadow:0 0 0 3px #35d88a20}
-textarea{min-height:116px;resize:vertical}button{width:100%;margin-top:20px;border:0;border-radius:14px;padding:15px;
-font-size:16px;font-weight:800;color:#04130c;background:linear-gradient(100deg,#39e58d,#58a9ff);cursor:pointer}
-button:disabled{opacity:.6;cursor:wait}.hint{font-size:12px;color:#91a99b;margin-top:12px;text-align:center}
-#result{display:none;margin-top:15px;padding:14px;border:1px solid #35d88a55;border-radius:13px;background:#123323;color:#caffdf}
-@media(max-width:420px){main{padding:20px;border-radius:22px}h1{font-size:22px}}
-</style></head><body><main>
-<div class="brand"><div class="mark">G</div><div><h1>IDEA HUB</h1><div style="font-size:12px;color:#9cb5a6">GEM SERIES · Идеяҳои шумо</div></div></div>
-<p class="intro">Кадом барнома, вебсайт ё бот метавонад мушкили шуморо ҳал кунад? Идеяатонро нависед. Агар барои амалӣ шудани он маблағ пардохт кардан хоҳед, инро ҳам нишон диҳед.</p>
+body{margin:0;min-height:100vh;padding:28px 15px 48px;font-family:Inter,system-ui,-apple-system,Arial,sans-serif;color:#f3f8ff;
+background:radial-gradient(ellipse at 8% 8%,#12634a88 0,transparent 38%),radial-gradient(ellipse at 95% 88%,#1557a588 0,transparent 42%),linear-gradient(135deg,#050b12,#08151b 52%,#07101d)}
+.wrap{width:min(100%,620px);margin:0 auto}
+.top{display:flex;align-items:center;justify-content:space-between;margin:5px 3px 20px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.2px}.brandmark{width:38px;height:38px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(135deg,#36e6a0,#4b9cff);color:#06131b;font-size:19px}
+.tag{font-size:11px;letter-spacing:1.5px;color:#9db8c9;border:1px solid #ffffff1c;padding:8px 11px;border-radius:30px;background:#ffffff08}
+.panel{position:relative;overflow:hidden;padding:clamp(22px,5vw,34px);border:1px solid #ffffff25;border-radius:30px;background:linear-gradient(145deg,#ffffff1c,#ffffff08 55%,#ffffff0b);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px);box-shadow:0 28px 90px #0008,inset 0 1px #ffffff24}
+.panel:before{content:"";position:absolute;inset:0 auto auto 10%;width:75%;height:1px;background:linear-gradient(90deg,transparent,#ffffff70,transparent)}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;color:#74e8b2;font-size:12px;font-weight:800;letter-spacing:1.8px;text-transform:uppercase}
+h1{font-size:clamp(29px,7vw,39px);line-height:1.12;letter-spacing:-1.2px;margin:14px 0 10px}
+.intro{margin:0 0 25px;color:#b5c8d5;line-height:1.7;font-size:15px}
+.field{margin:18px 0}label{display:block;margin:0 0 9px;color:#d9e7f0;font-size:13px;font-weight:700}
+input,select,textarea{display:block;width:100%;border:1px solid #ffffff25;border-radius:16px;padding:15px 16px;background:#07131dcc;color:#f4f9ff;font:inherit;outline:none;box-shadow:inset 0 1px 8px #0003;transition:border-color .2s,box-shadow .2s}
+input:focus,select:focus,textarea:focus{border-color:#4ce6ae;box-shadow:0 0 0 4px #3de5a31c}
+textarea{min-height:126px;resize:vertical;line-height:1.55}select{appearance:auto}
+::placeholder{color:#718797}
+.note{display:flex;gap:10px;align-items:flex-start;margin:19px 0 4px;padding:13px 14px;border:1px solid #4ce6ae2b;border-radius:15px;background:#35d99a0c;color:#b8d9ca;font-size:12px;line-height:1.55}
+.note span{font-size:17px}
+button{width:100%;margin-top:20px;padding:16px;border:0;border-radius:16px;background:linear-gradient(100deg,#3de6a0,#54a4ff);color:#04151a;font-size:16px;font-weight:900;letter-spacing:.1px;box-shadow:0 10px 28px #239e8b35;cursor:pointer}
+button:disabled{opacity:.65;cursor:wait}
+.foot{text-align:center;margin:18px 0 0;color:#718b9b;font-size:11px;letter-spacing:.2px}
+#result{display:none;margin-top:16px;padding:15px;border:1px solid #4ce6ae55;border-radius:15px;background:#12372b;color:#d5ffea;line-height:1.5}
+@media(max-width:430px){body{padding:16px 11px 32px}.panel{border-radius:24px}.top{margin-bottom:14px}}
+</style></head><body><div class="wrap">
+<header class="top"><div class="brand"><div class="brandmark">✦</div><span>IDEA SPACE</span></div><div class="tag">YOUR VOICE MATTERS</div></header>
+<main class="panel">
+<div class="eyebrow">✧ Фикри ту муҳим аст</div>
+<h1>Идеяатро пешниҳод кун 💡</h1>
+<p class="intro">Чӣ барнома, вебсайт ё бот метавонист зиндагиро осонтар кунад? Фикратро навис — ҳар идея хуш омадед аст. Пешниҳод комилан ройгон аст.</p>
 <form id="ideaForm">
-<label for="kind">Навъи лоиҳа</label><select id="kind" name="kind" required>
-<option value="">Интихоб кунед</option><option>📱 Барнома</option><option>🌐 Вебсайт</option><option>🤖 Telegram бот</option><option>💡 Дигар</option></select>
-<label for="problem">Кадом мушкилро ҳал кунад?</label><textarea id="problem" name="problem" maxlength="3000" required placeholder="Масалан: мехоҳам як барнома бошад, ки ..."></textarea>
-<label for="features">Кадом имкониятҳо лозиманд?</label><textarea id="features" name="features" maxlength="3000" placeholder="Функсияҳо ё хусусиятҳои муҳимро нависед..."></textarea>
-<label for="pay">Агар чунин маҳсулот сохта шавад, маблағ пардохт мекунед?</label><select id="pay" name="pay" required>
-<option value="">Интихоб кунед</option><option>Бале, омодаам пардохт кунам</option><option>Шояд, вобаста ба нарх</option><option>Не, танҳо идея пешниҳод мекунам</option></select>
-<label for="budget">Буҷаи тахминӣ (ихтиёрӣ)</label><select id="budget" name="budget">
-<option value="Намедонам">Ҳоло намедонам</option><option>То 100 сомонӣ</option><option>100–300 сомонӣ</option><option>300–700 сомонӣ</option><option>700–1500 сомонӣ</option><option>1500+ сомонӣ</option></select>
-<label for="contact">Telegram ё рақами тамос (ихтиёрӣ)</label><input id="contact" name="contact" maxlength="120" placeholder="@username ё рақам">
-<button id="submitBtn" type="submit">🚀 Фиристодани идея</button>
-<div class="hint">Маълумоти фиристодаатон сабт мешавад ва худкор нест карда намешавад.</div>
-<div id="result" role="status"></div>
-</form></main><script>
+<div class="field"><label for="kind">Навъи идея</label><select id="kind" name="kind" required>
+<option value="">Интихоб кун</option><option>📱 Барнома</option><option>🌐 Вебсайт</option><option>🛒 Интернет-мағоза</option><option>🤖 Telegram-бот</option><option>💡 Идеяи дигар</option></select></div>
+<div class="field"><label for="problem">Идеяат чист?</label><textarea id="problem" name="problem" maxlength="3000" required placeholder="Масалан: мехоҳам интернет-мағозае бошад, ки ..."></textarea></div>
+<div class="field"><label for="features">Кадом имкониятҳо дошта бошад?</label><textarea id="features" name="features" maxlength="3000" placeholder="Функсияҳо ва хусусиятҳои дилхоҳатро навис..."></textarea></div>
+<div class="field"><label for="contact">Номи Telegram ё роҳи тамос <span style="color:#8ba3b2;font-weight:400">(ихтиёрӣ)</span></label><input id="contact" name="contact" maxlength="120" placeholder="@username"></div>
+<div class="note"><span>🔒</span><div>Пешниҳоди идея ройгон аст. Барои фиристодани фикрат ҳеҷ гуна пардохт лозим нест.</div></div>
+<button id="submitBtn" type="submit">Ирсоли идея <span aria-hidden="true">↗</span></button>
+<div id="result" role="status" aria-live="polite"></div>
+</form><div class="foot">IDEA SPACE · ҲАР ИДЕЯ АЗ ЯК ФИКР ОҒОЗ МЕШАВАД</div>
+</main></div>
+<script>
 const form=document.getElementById('ideaForm'),btn=document.getElementById('submitBtn'),result=document.getElementById('result');
 form.addEventListener('submit',async e=>{e.preventDefault();btn.disabled=true;btn.textContent='Фиристода мешавад...';result.style.display='none';
-const payload=Object.fromEntries(new FormData(form).entries());
+const payload=Object.fromEntries(new FormData(form).entries());payload.pay='Танҳо пешниҳоди ройгони идея';payload.budget='Ройгон';
 try{const response=await fetch('/api/ideas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
 const data=await response.json();if(!response.ok)throw new Error(data.detail||'Хатогӣ');
-result.textContent='✅ Идеяи шумо қабул ва сабт шуд. Ташаккур!';result.style.display='block';form.reset();
-}catch(err){result.textContent='❌ '+err.message+' Лутфан дубора кӯшиш кунед.';result.style.display='block'}
-finally{btn.disabled=false;btn.textContent='🚀 Фиристодани идея'}});
+result.textContent='✅ Идеяат қабул ва сабт шуд! Ташаккур барои пешниҳодат.';result.style.display='block';form.reset();
+}catch(err){result.textContent='❌ '+err.message+' Лутфан дубора кӯшиш кун.';result.style.display='block'}
+finally{btn.disabled=false;btn.textContent='Ирсоли идея ↗'}});
 </script></body></html>""")
-
 
 @app.get("/ideas/admin", response_class=HTMLResponse, include_in_schema=False)
 async def ideas_admin_page():
