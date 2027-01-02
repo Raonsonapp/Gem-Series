@@ -2704,6 +2704,103 @@ def report_zerogpu_startup():
     except ImportError:
         log.info("Non-ZeroGPU runtime; skipping ZeroGPU startup report.")
 
+
+# Public one-screen idea collection page. Submissions are stored in the persistent
+# GEM SERIES SQLite database and are never automatically deleted.
+@app.get("/ideas", response_class=HTMLResponse, include_in_schema=False)
+async def ideas_page():
+    return HTMLResponse("""<!doctype html>
+<html lang="tg"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#07110d"><title>GEM SERIES — Идея пешниҳод кун</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:22px 14px 34px;font-family:Inter,system-ui,Arial,sans-serif;color:#eef8f2;
+background:radial-gradient(ellipse at 15% 5%,#123b2a 0,transparent 42%),radial-gradient(ellipse at 90% 85%,#102b4c 0,transparent 40%),#050b08}
+main{width:min(100%,560px);margin:18px auto;padding:25px;border:1px solid #ffffff20;border-radius:27px;
+background:linear-gradient(145deg,#ffffff15,#ffffff07);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
+box-shadow:0 24px 80px #0008}
+.brand{display:flex;align-items:center;gap:12px}.mark{width:46px;height:46px;display:grid;place-items:center;border-radius:15px;
+background:linear-gradient(135deg,#2edb83,#287dff);color:#04130c;font-size:23px;font-weight:900}
+h1{font-size:25px;margin:0}p{color:#b7c9bf;line-height:1.55}.intro{margin:18px 0 22px}
+label{display:block;font-size:13px;color:#c5d8cd;margin:15px 0 7px}
+input,select,textarea{width:100%;border:1px solid #ffffff24;border-radius:13px;padding:14px;background:#07130edb;color:#f3fff7;
+font:inherit;outline:none}input:focus,select:focus,textarea:focus{border-color:#35d88a;box-shadow:0 0 0 3px #35d88a20}
+textarea{min-height:116px;resize:vertical}button{width:100%;margin-top:20px;border:0;border-radius:14px;padding:15px;
+font-size:16px;font-weight:800;color:#04130c;background:linear-gradient(100deg,#39e58d,#58a9ff);cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}.hint{font-size:12px;color:#91a99b;margin-top:12px;text-align:center}
+#result{display:none;margin-top:15px;padding:14px;border:1px solid #35d88a55;border-radius:13px;background:#123323;color:#caffdf}
+@media(max-width:420px){main{padding:20px;border-radius:22px}h1{font-size:22px}}
+</style></head><body><main>
+<div class="brand"><div class="mark">G</div><div><h1>IDEA HUB</h1><div style="font-size:12px;color:#9cb5a6">GEM SERIES · Идеяҳои шумо</div></div></div>
+<p class="intro">Кадом барнома, вебсайт ё бот метавонад мушкили шуморо ҳал кунад? Идеяатонро нависед. Агар барои амалӣ шудани он маблағ пардохт кардан хоҳед, инро ҳам нишон диҳед.</p>
+<form id="ideaForm">
+<label for="kind">Навъи лоиҳа</label><select id="kind" name="kind" required>
+<option value="">Интихоб кунед</option><option>📱 Барнома</option><option>🌐 Вебсайт</option><option>🤖 Telegram бот</option><option>💡 Дигар</option></select>
+<label for="problem">Кадом мушкилро ҳал кунад?</label><textarea id="problem" name="problem" maxlength="3000" required placeholder="Масалан: мехоҳам як барнома бошад, ки ..."></textarea>
+<label for="features">Кадом имкониятҳо лозиманд?</label><textarea id="features" name="features" maxlength="3000" placeholder="Функсияҳо ё хусусиятҳои муҳимро нависед..."></textarea>
+<label for="pay">Агар чунин маҳсулот сохта шавад, маблағ пардохт мекунед?</label><select id="pay" name="pay" required>
+<option value="">Интихоб кунед</option><option>Бале, омодаам пардохт кунам</option><option>Шояд, вобаста ба нарх</option><option>Не, танҳо идея пешниҳод мекунам</option></select>
+<label for="budget">Буҷаи тахминӣ (ихтиёрӣ)</label><select id="budget" name="budget">
+<option value="Намедонам">Ҳоло намедонам</option><option>То 100 сомонӣ</option><option>100–300 сомонӣ</option><option>300–700 сомонӣ</option><option>700–1500 сомонӣ</option><option>1500+ сомонӣ</option></select>
+<label for="contact">Telegram ё рақами тамос (ихтиёрӣ)</label><input id="contact" name="contact" maxlength="120" placeholder="@username ё рақам">
+<button id="submitBtn" type="submit">🚀 Фиристодани идея</button>
+<div class="hint">Маълумоти фиристодаатон сабт мешавад ва худкор нест карда намешавад.</div>
+<div id="result" role="status"></div>
+</form></main><script>
+const form=document.getElementById('ideaForm'),btn=document.getElementById('submitBtn'),result=document.getElementById('result');
+form.addEventListener('submit',async e=>{e.preventDefault();btn.disabled=true;btn.textContent='Фиристода мешавад...';result.style.display='none';
+const payload=Object.fromEntries(new FormData(form).entries());
+try{const response=await fetch('/api/ideas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+const data=await response.json();if(!response.ok)throw new Error(data.detail||'Хатогӣ');
+result.textContent='✅ Идеяи шумо қабул ва сабт шуд. Ташаккур!';result.style.display='block';form.reset();
+}catch(err){result.textContent='❌ '+err.message+' Лутфан дубора кӯшиш кунед.';result.style.display='block'}
+finally{btn.disabled=false;btn.textContent='🚀 Фиристодани идея'}});
+</script></body></html>""")
+
+@app.post("/api/ideas")
+async def submit_idea(request: Request):
+    if pool is None:
+        raise HTTPException(status_code=503, detail="Базаи маълумот ҳоло дастрас нест.")
+    data = await request.json()
+    kind = str(data.get("kind", "")).strip()[:80]
+    problem = str(data.get("problem", "")).strip()[:3000]
+    features = str(data.get("features", "")).strip()[:3000]
+    pay = str(data.get("pay", "")).strip()[:100]
+    budget = str(data.get("budget", "Намедонам")).strip()[:100]
+    contact = str(data.get("contact", "")).strip()[:120]
+    if not kind or not problem or not pay:
+        raise HTTPException(status_code=400, detail="Майдонҳои ҳатмиро пур кунед.")
+    if len(problem) < 10:
+        raise HTTPException(status_code=400, detail="Мушкилро каме муфассалтар нависед.")
+    await pool.execute("""CREATE TABLE IF NOT EXISTS idea_submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL, problem TEXT NOT NULL, features TEXT NOT NULL DEFAULT '',
+        pay_intent TEXT NOT NULL, budget TEXT NOT NULL DEFAULT '',
+        contact TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+    await pool.execute("""INSERT INTO idea_submissions(kind,problem,features,pay_intent,budget,contact)
+        VALUES($1,$2,$3,$4,$5,$6)""", kind, problem, features, pay, budget, contact)
+    log.info("New idea submission saved")
+    return {"ok": True, "message": "Идея сабт шуд."}
+
+@app.get("/api/ideas")
+async def list_ideas(request: Request):
+    owner_key_ok(request)
+    if pool is None:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    await pool.execute("""CREATE TABLE IF NOT EXISTS idea_submissions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL, problem TEXT NOT NULL, features TEXT NOT NULL DEFAULT '',
+        pay_intent TEXT NOT NULL, budget TEXT NOT NULL DEFAULT '',
+        contact TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
+    async with pool.lock:
+        cur = await pool.connection.execute(
+            "SELECT id,kind,problem,features,pay_intent,budget,contact,created_at FROM idea_submissions ORDER BY id DESC"
+        )
+        rows = await cur.fetchall()
+    return {"count": len(rows), "ideas": [dict(row) for row in rows]}
+
 if __name__=="__main__":
  report_zerogpu_startup()
  import uvicorn
