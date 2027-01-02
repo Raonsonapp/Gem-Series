@@ -2784,9 +2784,12 @@ async def ideas_admin_submit(request: Request):
     body = (await request.body()).decode("utf-8", "replace")
     form = parse_qs(body, keep_blank_values=True)
     supplied = form.get("admin_key", [""])[0].strip()
-    expected = os.getenv("TELETHON_LOGIN_ADMIN_KEY", "")
-    if len(expected) < 24 or not supplied or not hmac.compare_digest(expected, supplied):
-        return HTMLResponse("""<!doctype html><html lang="tg"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#050b08;color:#fff;font:16px Arial;padding:24px"><h2>Дастрасӣ рад шуд</h2><p>Admin Key нодуруст аст ё дар сервер танзим нашудааст.</p><a style="color:#58a9ff" href="/ideas/admin">Боз кӯшиш кардан</a></body></html>""", status_code=403)
+    expected = os.getenv("TELETHON_LOGIN_ADMIN_KEY", "").strip()
+    supplied = supplied.strip()
+    if len(expected) < 24:
+        return HTMLResponse("""<!doctype html><html lang="tg"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#050b08;color:#fff;font:16px Arial;padding:24px"><h2>Калиди админ дар сервер танзим нашудааст</h2><p>Дар Hugging Face → Settings → Secrets, номи TELETHON_LOGIN_ADMIN_KEY-ро санҷед ва Space-ро Restart кунед.</p><a style="color:#58a9ff" href="/ideas/admin">Бозгашт</a></body></html>""", status_code=503)
+    if not supplied or not hmac.compare_digest(expected, supplied):
+        return HTMLResponse("""<!doctype html><html lang="tg"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="background:#050b08;color:#fff;font:16px Arial;padding:24px"><h2>Калиди воридшуда нодуруст аст</h2><p>Калид бояд айнан бо Value-и ҷории TELETHON_LOGIN_ADMIN_KEY мувофиқат кунад. Фосилаи иловагӣ ё калиди кӯҳнаро истифода накунед.</p><a style="color:#58a9ff" href="/ideas/admin">Боз кӯшиш кардан</a></body></html>""", status_code=403)
     if pool is None:
         return HTMLResponse("<h2>Database unavailable</h2><a href='/ideas/admin'>Бозгашт</a>", status_code=503)
     await pool.execute("""CREATE TABLE IF NOT EXISTS idea_submissions (
