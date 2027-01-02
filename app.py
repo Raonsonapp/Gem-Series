@@ -2757,6 +2757,34 @@ result.textContent='✅ Идеяи шумо қабул ва сабт шуд. Т�
 finally{btn.disabled=false;btn.textContent='🚀 Фиристодани идея'}});
 </script></body></html>""")
 
+
+@app.get("/ideas/admin", response_class=HTMLResponse, include_in_schema=False)
+async def ideas_admin_page():
+    return HTMLResponse("""<!doctype html><html lang="tg"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#07110d">
+<title>GEM SERIES — Идеяҳои қабулшуда</title><style>
+*{box-sizing:border-box}body{margin:0;padding:20px 13px 40px;background:#050b08;color:#eef8f2;font:15px system-ui,Arial}
+main{max-width:720px;margin:15px auto}h1{font-size:24px}.sub{color:#9fb6a8}
+input,button{width:100%;padding:14px;border-radius:12px;font:inherit;margin:7px 0}
+input{background:#0b1710;color:white;border:1px solid #ffffff28}button{border:0;background:linear-gradient(100deg,#39e58d,#58a9ff);font-weight:800;color:#06130c}
+.card{margin:12px 0;padding:17px;border:1px solid #ffffff20;border-radius:17px;background:#0d1912;overflow-wrap:anywhere}
+.meta{font-size:12px;color:#9fb6a8}.empty{padding:20px;text-align:center;color:#b9cbbf}
+</style></head><body><main><h1>🔐 GEM SERIES — Идеяҳои қабулшуда</h1>
+<p class="sub">Калиди админро ворид кунед, то пешниҳодҳои корбаронро бинед.</p>
+<input id="key" type="password" placeholder="Admin Key" autocomplete="off">
+<button id="load">Намоиш додани идеяҳо</button><p id="status" class="sub"></p><section id="items"></section>
+</main><script>
+const key=document.getElementById('key'),items=document.getElementById('items'),status=document.getElementById('status'),btn=document.getElementById('load');
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+btn.onclick=async()=>{btn.disabled=true;status.textContent='Бор шуда истодааст...';items.innerHTML='';
+try{const r=await fetch('/api/ideas',{headers:{'X-Owner-Key':key.value}});const d=await r.json();if(!r.ok)throw Error(d.detail||'Дастрасӣ рад шуд');
+status.textContent='Ҳамагӣ: '+d.count+' идея';
+if(!d.ideas.length){items.innerHTML='<div class="empty">Ҳоло ягон идея пешниҳод нашудааст.</div>';return}
+items.innerHTML=d.ideas.map(x=>'<article class="card"><div class="meta">#'+esc(x.id)+' · '+esc(x.created_at)+'</div><h3>'+esc(x.kind)+'</h3><p><b>Мушкил:</b><br>'+esc(x.problem).replace(/\n/g,'<br>')+'</p><p><b>Имкониятҳо:</b><br>'+esc(x.features||'Нишон дода нашудааст').replace(/\n/g,'<br>')+'</p><p><b>Пардохт:</b> '+esc(x.pay_intent)+'</p><p><b>Буҷа:</b> '+esc(x.budget)+'</p><p><b>Тамос:</b> '+esc(x.contact||'Надодааст')+'</p></article>').join('');
+}catch(e){status.textContent='Хато: '+e.message}
+finally{btn.disabled=false}};
+</script></body></html>""")
+
 @app.post("/api/ideas")
 async def submit_idea(request: Request):
     if pool is None:
