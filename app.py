@@ -2774,15 +2774,24 @@ input{background:#0b1710;color:white;border:1px solid #ffffff28}button{border:0;
 <input id="key" type="password" placeholder="Admin Key" autocomplete="off">
 <button id="load">Намоиш додани идеяҳо</button><p id="status" class="sub"></p><section id="items"></section>
 </main><script>
-const key=document.getElementById('key'),items=document.getElementById('items'),status=document.getElementById('status'),btn=document.getElementById('load');
+const keyInput=document.getElementById('key'),itemsBox=document.getElementById('items'),statusText=document.getElementById('status'),loadButton=document.getElementById('load');
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-btn.onclick=async()=>{btn.disabled=true;status.textContent='Бор шуда истодааст...';items.innerHTML='';
-try{const r=await fetch('/api/ideas',{headers:{'X-Owner-Key':key.value}});const d=await r.json();if(!r.ok)throw Error(d.detail||'Дастрасӣ рад шуд');
-status.textContent='Ҳамагӣ: '+d.count+' идея';
-if(!d.ideas.length){items.innerHTML='<div class="empty">Ҳоло ягон идея пешниҳод нашудааст.</div>';return}
-items.innerHTML=d.ideas.map(x=>'<article class="card"><div class="meta">#'+esc(x.id)+' · '+esc(x.created_at)+'</div><h3>'+esc(x.kind)+'</h3><p><b>Мушкил:</b><br>'+esc(x.problem).replace(/\n/g,'<br>')+'</p><p><b>Имкониятҳо:</b><br>'+esc(x.features||'Нишон дода нашудааст').replace(/\n/g,'<br>')+'</p><p><b>Пардохт:</b> '+esc(x.pay_intent)+'</p><p><b>Буҷа:</b> '+esc(x.budget)+'</p><p><b>Тамос:</b> '+esc(x.contact||'Надодааст')+'</p></article>').join('');
-}catch(e){status.textContent='Хато: '+e.message}
-finally{btn.disabled=false}};
+loadButton.addEventListener('click',async()=>{
+  const adminKey=keyInput.value.trim();
+  if(!adminKey){statusText.textContent='Аввал Admin Key-ро ворид кунед.';keyInput.focus();return}
+  loadButton.disabled=true;statusText.textContent='Бор шуда истодааст...';itemsBox.innerHTML='';
+  try{
+    const response=await fetch('/api/ideas',{method:'GET',cache:'no-store',headers:{'X-Owner-Key':adminKey,'Accept':'application/json'}});
+    const raw=await response.text();let data;
+    try{data=JSON.parse(raw)}catch(_){throw Error('Ҷавоби сервер JSON нест (HTTP '+response.status+').')}
+    if(!response.ok)throw Error((data&&data.detail)||('Хатои сервер: HTTP '+response.status));
+    if(!Array.isArray(data.ideas))throw Error('Формати ҷавоби сервер нодуруст аст.');
+    statusText.textContent='Ҳамагӣ: '+data.count+' идея';
+    if(!data.ideas.length){itemsBox.innerHTML='<div class="empty">Ҳоло ягон идея пешниҳод нашудааст.</div>';return}
+    itemsBox.innerHTML=data.ideas.map(x=>'<article class="card"><div class="meta">#'+esc(x.id)+' · '+esc(x.created_at)+'</div><h3>'+esc(x.kind)+'</h3><p><b>Мушкил:</b><br>'+esc(x.problem).replace(/\n/g,'<br>')+'</p><p><b>Имкониятҳо:</b><br>'+esc(x.features||'Нишон дода нашудааст').replace(/\n/g,'<br>')+'</p><p><b>Пардохт:</b> '+esc(x.pay_intent)+'</p><p><b>Буҷа:</b> '+esc(x.budget)+'</p><p><b>Тамос:</b> '+esc(x.contact||'Надодааст')+'</p></article>').join('');
+  }catch(error){statusText.textContent='Хато: '+(error&&error.message?error.message:'Пайвастшавӣ иҷро нашуд.');}
+  finally{loadButton.disabled=false;}
+});
 </script></body></html>""")
 
 @app.post("/api/ideas")
